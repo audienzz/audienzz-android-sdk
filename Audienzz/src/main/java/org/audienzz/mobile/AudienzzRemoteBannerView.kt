@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.audienzz.mobile.addentum.AudienzzAdViewUtils
 import org.audienzz.mobile.api.config.RemoteAdUnitConfig
+import org.audienzz.mobile.refresh.ScrollMotionPolicy
 import org.audienzz.mobile.di.MainComponent
 import org.audienzz.mobile.original.AudienzzAdViewHandler
 import org.audienzz.mobile.slot.SlotDistanceZones
@@ -93,6 +94,15 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
      */
     internal fun resolvePrefetchMarginDp(config: RemoteAdUnitConfig): Int =
         config.config.prefetchDistanceDp ?: DEFAULT_PREFETCH_DISTANCE_DP
+
+    /** Resolved scroll-aware loading: the ad config, then [DEFAULT_SCROLL_AWARE_LOADING]. Backend only. */
+    internal fun resolveScrollAwareLoading(config: RemoteAdUnitConfig): Boolean =
+        config.config.scrollAwareLoading ?: DEFAULT_SCROLL_AWARE_LOADING
+
+    /** Resolved minimum dwell (ms): the ad config's `scrollMinDwellMs` if positive, then 1000. */
+    internal fun resolveScrollMinDwellMillis(config: RemoteAdUnitConfig): Long =
+        config.config.scrollMinDwellMs?.takeIf { it > 0 }?.toLong()
+            ?: ScrollMotionPolicy.DEFAULT_MIN_DWELL_MILLIS
 
     /**
      * Distance-driven slot behaviour from the ad config, or null when none applies (the default):
@@ -505,6 +515,8 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         // Before load(): a stop requested while config was resolving must be in place before the
         // handler can issue its first request.
         applyPendingPublisherState(handler)
+        handler.scrollAwareLoading = resolveScrollAwareLoading(config)
+        handler.scrollMinDwellMillis = resolveScrollMinDwellMillis(config)
         handler.load(
             withLazyLoading = !galleryMode && resolveLazyLoad(config),
             prefetchMarginDp = resolvePrefetchMarginDp(config),
@@ -712,5 +724,8 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
          * on screen.
          */
         internal const val DEFAULT_LAZY_LOAD = true
+
+        /** Off until enabled per ad config, so it can be compared against today's loading first. */
+        internal const val DEFAULT_SCROLL_AWARE_LOADING = false
     }
 }

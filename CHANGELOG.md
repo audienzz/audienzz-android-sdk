@@ -74,6 +74,15 @@ adheres to [Semantic Versioning](https://semver.org/).
   Remote-config ads also read a top-level `targeting` object from the ad config (string or list of
   strings per key); the app's keys win. See `docs/ad-request-targeting.md`.
 
+- New: scroll-aware loading for lazy banners, off by default (ad config `scrollAwareLoading`,
+  `scrollMinDwellMs`; `AudienzzAdViewHandler.scrollAwareLoading` / `scrollMinDwellMillis` for
+  hand-built banners). While the reader scrolls past a slot too fast for it to become viewable, no
+  auction starts for it (first load, page replacement or refresh); it is re-evaluated when scrolling
+  slows down or stops. A request whose slot left the prefetch margin before Prebid answered is
+  dropped before GAM is asked, so it never becomes an unrendered GAM response. New
+  `setHostMotionState(hold, inZone)` lets the Flutter / React Native bridges report scrolling the
+  native view cannot see. Diagnostics: `AUDZ load hold|release|drop`.
+
 ## 0.3.7
 
 - **Banners are sized to the Prebid creative.** When a Prebid bid renders through a GAM creative of

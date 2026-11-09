@@ -404,6 +404,42 @@ there. Example:
 
 > **Default is lazy.** A remote-config banner waits until the slot comes within the prefetch margin. This is deliberate: a publisher who builds several below-fold placements on entering an article would otherwise buy fills the reader may never approach, and an unrendered fill cannot become an impression. Set `lazyLoad: false` on the ad config for slots that are always on screen.
 
+#### Scroll-aware loading
+
+> Requires an Android SDK newer than `0.3.7` (not released yet). Off by default.
+
+A lazy banner normally starts its auction as soon as it enters the prefetch margin, however fast
+the reader is moving. With scroll-aware loading on:
+
+- **No auction while the reader flings past the slot.** If the slot moves faster than
+  `(viewport height + slot height) / minimum dwell` (about 1050 dp/s for an 800 dp screen, a
+  250 dp slot and the default 1 s dwell), its first load, page replacement and refresh are held.
+  Normal reading speed (under 400 dp/s) never holds, and a fling that will come to rest with the
+  slot on screen is not held either. The slot is re-evaluated when scrolling slows down or stops.
+- **No auction for a slot outside the prefetch margin.**
+- **A request whose slot left the prefetch margin before Prebid answered is dropped before GAM is
+  asked**, and the slot loads afresh if it comes back. A creative GAM already delivered is never
+  discarded.
+
+Remote-config banners take it from the ad config only:
+
+| Setting | Ad config field (`config`) | Default |
+|---|---|---|
+| Scroll-aware loading | `scrollAwareLoading` | `false` |
+| Minimum dwell | `scrollMinDwellMs` | `1000` ms |
+
+Hand-built banners opt in on the handler before `load()`:
+
+```kotlin
+handler.scrollAwareLoading = true
+handler.scrollMinDwellMillis = 1_000L // optional
+handler.load(withLazyLoading = true) { request, _ -> adView.loadAd(request) }
+```
+
+Bridges whose scrolling native geometry cannot see (Flutter) report the motion themselves through
+`handler.setHostMotionState(hold, inZone)`. With diagnostics on, look for `AUDZ load hold`,
+`AUDZ load release` and `AUDZ load drop`.
+
 Smart Refresh
 -------
 > Eligible-time refresh requires Android SDK `0.3.3` or newer.

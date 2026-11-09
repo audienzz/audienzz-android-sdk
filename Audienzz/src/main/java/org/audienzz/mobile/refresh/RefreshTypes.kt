@@ -36,6 +36,14 @@ enum class RefreshBlockReason {
      * offscreen hold — each writer silently undoing the other.
      */
     HOST_REPORTED_HIDDEN,
+
+    /**
+     * Scroll-aware loading: the reader is scrolling past this slot too fast for it to become
+     * viewable on this pass (see [ScrollMotionPolicy]). Unlike the visibility reasons it is NOT
+     * exempt for a first load — holding the first load during a fling is the point. Cleared when
+     * the scroll slows down or stops, which re-evaluates the slot.
+     */
+    FAST_SCROLL,
 }
 
 /**
