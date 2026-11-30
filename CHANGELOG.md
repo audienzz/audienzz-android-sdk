@@ -3,6 +3,15 @@
 All notable changes to the Audienzz Android SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Own campaigns can win in GAM (`au_own=1`).** Publisher self-bookings and other own campaigns
+  (Xandr priority >= 17 or roadblock) win Xandr at a price of zero, so they reached GAM as
+  `hb_pb=0.00` and lost to AdX. A zero-price Xandr win whose creative is on the
+  mediation-excluded list (the list htag uses, refreshed every 30 minutes) now adds `au_own=1` to
+  the GAM request, for a sponsorship line item to serve. Banners through `AudienzzAdViewHandler`. Needs the `au_own` key and the line
+  item in GAM; until then the key has no effect. See `docs/ad-request-targeting.md`.
+
 ## 0.3.7
 
 - **Banners are sized to the Prebid creative.** When a Prebid bid renders through a GAM creative of

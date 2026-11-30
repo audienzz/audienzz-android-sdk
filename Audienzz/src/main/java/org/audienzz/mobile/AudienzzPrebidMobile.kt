@@ -661,6 +661,7 @@ object AudienzzPrebidMobile {
             sdkInitializationListener?.onInitializationComplete(result)
         }
         registerActivityCallbacks(context)
+        org.audienzz.mobile.targeting.OwnCampaigns.start(context)
         MainComponent.init(context)
         drainPendingPageReports()
         configureGam(context, GamConfig(appVolume = appVolume))
@@ -684,6 +685,7 @@ object AudienzzPrebidMobile {
     ) {
         prebidUnavailable = false
         registerActivityCallbacks(context)
+        org.audienzz.mobile.targeting.OwnCampaigns.start(context)
         MainComponent.init(context)
 
         this.publisherId = publisherId
