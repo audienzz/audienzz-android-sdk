@@ -2,13 +2,16 @@ package org.audienzz.mobile
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Bundle
 import android.util.AttributeSet
 import android.util.Log
 import android.view.Gravity
 import android.widget.FrameLayout
+import com.google.ads.mediation.admob.AdMobAdapter
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.admanager.AdManagerAdRequest
 import com.google.android.gms.ads.admanager.AdManagerAdView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -23,6 +26,7 @@ import org.audienzz.mobile.api.config.RemoteAdUnitConfig
 import org.audienzz.mobile.di.MainComponent
 import org.audienzz.mobile.original.AudienzzAdViewHandler
 import org.audienzz.mobile.util.pxToDp
+import java.util.UUID
 
 @SuppressLint("ViewConstructor")
 class AudienzzRemoteBannerView @JvmOverloads constructor(
@@ -212,6 +216,13 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
     var onAdSizeChanged: ((AdSize) -> Unit)? = null
 
     /**
+     * Google collapsible banner placement (`"bottom"` / `"top"`), or null for a normal banner. Only
+     * Google demand can expand; a Prebid or direct creative serves as a plain banner. Set before
+     * [loadAd]; [AudienzzAnchoredBannerView] sets it. The backend has no field for it of its own.
+     */
+    var collapsiblePlacement: String? = null
+
+    /**
      * The delivered size. [AdSize.FLUID] when a fluid ad served (ad config `gamConfig.includeFluid`):
      * its width/height are negative sentinels, so read this view's measured size instead.
      */
@@ -295,7 +306,10 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             }
 
             if (adaptiveConfig.type.equals("anchored", ignoreCase = true)) {
-                AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, widthDp)
+                // Large anchored, as on iOS: 50-150 dp, at most 20% of the screen height. It
+                // replaces the standard anchored size, which left the two platforms at
+                // different heights for the same ad config.
+                AdSize.getLargeAnchoredAdaptiveBannerAdSize(context, widthDp)
             } else if (adaptiveConfig.maxHeight != null) {
                 AdSize.getInlineAdaptiveBannerAdSize(
                     widthDp,
@@ -399,11 +413,28 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         handler.load(
             withLazyLoading = !galleryMode && resolveLazyLoad(config),
             prefetchMarginDp = resolvePrefetchMarginDp(config),
+            gamRequestBuilder = gamRequestBuilder(),
         ) { request, resultCode ->
             Log.d(TAG, "Ad request prepared, resultCode=${resultCode ?: "unknown"}")
             adViewLocal.loadAd(request)
         }
         handler.enableSmartRefresh()
+    }
+
+    /**
+     * The request builder the handler keeps for this banner's auctions. With [collapsiblePlacement]
+     * it carries Google's collapsible extras, with one `collapsible_request_id` per built banner
+     * (not per refresh): Google expands a collapsible banner only for the first request carrying a
+     * given id, so the SDK's refreshes stay collapsed.
+     */
+    private fun gamRequestBuilder(): AdManagerAdRequest.Builder {
+        val builder = AdManagerAdRequest.Builder()
+        val placement = collapsiblePlacement ?: return builder
+        val extras = Bundle().apply {
+            putString("collapsible", placement)
+            putString("collapsible_request_id", UUID.randomUUID().toString())
+        }
+        return builder.addNetworkExtrasBundle(AdMobAdapter::class.java, extras)
     }
 
     private fun createAdListener() = object : AdListener() {

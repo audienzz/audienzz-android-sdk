@@ -2,8 +2,10 @@ package org.audienzz.mobile.api.config
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -18,7 +20,58 @@ data class RemoteAdUnitConfig(
     val gamConfig: RemoteGamConfig,
     @SerialName("prebidConfig")
     val prebidConfig: RemotePrebidConfig,
-)
+    /**
+     * Anchor ad settings for `AudienzzAnchoredBannerView`. Held as raw JSON and read leniently (see
+     * [anchorConfig]), so a malformed block cannot drop the whole ad config. Not sent by the backend
+     * yet.
+     */
+    @SerialName("anchorConfig")
+    private val anchorConfigJson: JsonElement? = null,
+) {
+    /** The decoded `anchorConfig`, or null when absent or not an object of the expected shape. */
+    val anchorConfig: RemoteAnchorConfig?
+        get() = (anchorConfigJson as? JsonObject)?.let {
+            runCatching { anchorJson.decodeFromJsonElement(RemoteAnchorConfig.serializer(), it) }
+                .getOrNull()
+        }
+}
+
+/** Reads `anchorConfig` leniently: unknown keys and wrongly typed values are skipped. */
+private val anchorJson = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    isLenient = true
+}
+
+/** Backend `anchorConfig`. Every value is optional; values the app sets on the anchor win. */
+@Serializable
+data class RemoteAnchorConfig(
+    /** `BOTTOM` / `TOP`. */
+    @SerialName("position")
+    val position: String? = null,
+    /** `NONE` / `COLLAPSE` / `CLOSE`. */
+    @SerialName("control")
+    val control: String? = null,
+    @SerialName("collapsible")
+    val collapsible: Boolean? = null,
+    @SerialName("colors")
+    val colors: Colors? = null,
+) {
+    /** Hex colors (`#RGB`, `#RRGGBB`, `#RRGGBBAA`) for light and dark mode. */
+    @Serializable
+    data class ColorPair(
+        @SerialName("light") val light: String? = null,
+        @SerialName("dark") val dark: String? = null,
+    )
+
+    @Serializable
+    data class Colors(
+        @SerialName("background") val background: ColorPair? = null,
+        @SerialName("hairline") val hairline: ColorPair? = null,
+        @SerialName("tab") val tab: ColorPair? = null,
+        @SerialName("icon") val icon: ColorPair? = null,
+    )
+}
 
 @Serializable
 data class RemoteConfig(
