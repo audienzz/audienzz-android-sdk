@@ -9,7 +9,10 @@ import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import androidx.annotation.Px
+import androidx.core.view.ScrollingView
 import com.google.android.gms.ads.admanager.AdManagerAdRequest
 import org.audienzz.mobile.AudienzzResultCode
 import org.audienzz.mobile.original.AudienzzInterstitialAdHandler
@@ -168,22 +171,61 @@ fun View.addOnBecameVisibleOnScreenListener(listener: () -> Unit) {
 }
 
 /**
- * Returns true if any part of this view is within [marginPx] pixels of the actually visible
- * screen area, walking the same parent-clip hierarchy as [isVisibleOnScreen].
+ * Returns true if this view is within [marginPx] pixels of the area it can actually be seen in.
  *
- * Expanding the view's rect by [marginPx] before calling [parent.getChildVisibleRect] means
- * "would this view be visible if it were marginPx taller?" — which is exactly "is the view
- * within marginPx of the visible clip rect."
+ * This measures a distance, it does not ask "what is visible". The view's unclipped rect (window
+ * coordinates) is compared with every ancestor that bounds what its children can show — a
+ * clipping ViewGroup or a scroll container — each widened by [marginPx], and finally with the
+ * window widened by [marginPx].
  *
- * This avoids relying on [android.util.DisplayMetrics.heightPixels] which can include system
- * bar areas that are not part of the visible window content.
+ * Widening each ancestor rather than the view matters: the previous implementation widened the
+ * view's rect and passed it to [ViewGroup.getChildVisibleRect], which cuts the rect down to every
+ * ancestor's bounds. A wrapper the size of the slot (our own banner FrameLayouts, the React
+ * Native host view, a list cell) cut the margin back to zero, so loads only started once the slot
+ * was on screen, whatever `prefetchDistanceDp` said.
+ *
+ * Scroll containers count even when they do not clip their children: React Native's ScrollView
+ * turns `clipChildren` off, and without it the margin would be measured from the window edge
+ * instead of the scroll viewport.
+ *
+ * A view that is detached, hidden (itself or an ancestor), or inside a collapsed (zero-size)
+ * clipping ancestor is never in range. The view itself may be zero-sized — an ad view before its
+ * first load — and is then treated as a point/line at its position.
  */
 fun View.isWithinPrefetchMargin(@Px marginPx: Int): Boolean {
-    if (visibility != View.VISIBLE) return false
-    val expandedRect = Rect(-marginPx, -marginPx, width + marginPx, height + marginPx)
-    // H3: a detached view (parent == null) is not within any viewport — do not treat it as in range.
-    return parent != null && parent.getChildVisibleRect(this, expandedRect, null)
+    // H3: a detached view is not within any viewport. isShown also rejects hidden ancestors.
+    if (!isShown) return false
+    val margin = marginPx.coerceAtLeast(0)
+    val location = IntArray(2)
+    getLocationInWindow(location)
+    var left = location[0]
+    var top = location[1]
+    var right = left + width
+    var bottom = top + height
+
+    var ancestor = parent as? ViewGroup
+    while (ancestor != null) {
+        if (ancestor.boundsChildrenForPrefetch()) {
+            // Collapsed, not merely scrolled: nothing inside it can come into view.
+            if (ancestor.width <= 0 || ancestor.height <= 0) return false
+            ancestor.getLocationInWindow(location)
+            left = maxOf(left, location[0] - margin)
+            top = maxOf(top, location[1] - margin)
+            right = minOf(right, location[0] + ancestor.width + margin)
+            bottom = minOf(bottom, location[1] + ancestor.height + margin)
+            // Equal edges are kept: a zero-sized view is a legitimate point inside the region.
+            if (right < left || bottom < top) return false
+        }
+        ancestor = ancestor.parent as? ViewGroup
+    }
+
+    val root = rootView
+    return left < root.width + margin && right > -margin &&
+        top < root.height + margin && bottom > -margin
 }
+
+private fun ViewGroup.boundsChildrenForPrefetch(): Boolean =
+    clipChildren || this is ScrollView || this is HorizontalScrollView || this is ScrollingView
 
 /**
  * One-shot listener that fires [onReady] as soon as this view is within [marginDp] dp of the
