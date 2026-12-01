@@ -3,6 +3,17 @@
 All notable changes to the Audienzz Android SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Lazy loading honours the prefetch distance again.** The prefetch check cut the margin down to
+  the bounds of every view around the ad, so a wrapper the size of the slot (the SDK's own banner
+  views, the React Native host view, a list cell) reduced it to zero: banners only started loading
+  once they were on screen, whatever the ad config's `prefetchDistanceDp` said. The check now
+  measures the distance between the slot and the scroll viewport (or the window) instead. Scroll
+  containers that do not clip their children, like React Native's ScrollView, count as the
+  viewport. Expect lazy-loaded banners to request earlier than before, by up to
+  `prefetchDistanceDp` (default 200 dp).
+
 ## 0.3.7
 
 - **Banners are sized to the Prebid creative.** When a Prebid bid renders through a GAM creative of
