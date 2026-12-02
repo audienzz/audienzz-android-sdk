@@ -601,6 +601,18 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
 
     /** A refresh on return waiting out its visibility dwell. */
     private var pendingReturnRefresh: Runnable? = null
+
+    /**
+     * Return distance 0: the slot is back in the viewport and its refresh waits for it to be
+     * refresh-eligible for [returnDwellMillis]. The minimum creative age it was armed with; null
+     * when nothing is armed. Stays armed through a dwell that ends ineligible — a slot coming back
+     * from above shows its top edge last — until [cancelReturnRefresh] (the slot left again).
+     */
+    private var armedReturnMinAgeMillis: Long? = null
+    private var returnDwellMillis = 0L
+
+    /** The smart-refresh gate in use ([enableSmartRefresh]); the return dwell uses the same one. */
+    private var smartRefreshUsesV2 = true
     private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
 
     /**
@@ -641,20 +653,35 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
             tryReturnRefresh(minAgeMillis)
             return
         }
-        val dwell = Runnable {
-            pendingReturnRefresh = null
-            if (adView.isRefreshEligible()) {
-                tryReturnRefresh(minAgeMillis)
-            } else {
-                logReturnSkip("not-eligible", creativeAgeMillis())
-            }
-        }
-        pendingReturnRefresh = dwell
-        mainHandler.postDelayed(dwell, visibleDwellMillis)
+        armedReturnMinAgeMillis = minAgeMillis
+        returnDwellMillis = visibleDwellMillis
+        if (isEligibleForReturnDwell()) startReturnDwell()
     }
 
-    /** The slot left its return distance again: a dwell still running no longer applies. */
+    /** The slot left its return distance again: an armed or running return refresh is dropped. */
     internal fun cancelReturnRefresh() {
+        armedReturnMinAgeMillis = null
+        stopReturnDwell()
+    }
+
+    private fun isEligibleForReturnDwell(): Boolean =
+        if (smartRefreshUsesV2) adView.isRefreshEligible() else adView.isVisibleForSmartRefresh()
+
+    /** The armed slot became refresh-eligible: refresh once it has stayed so for the dwell. */
+    private fun startReturnDwell() {
+        if (armedReturnMinAgeMillis == null || pendingReturnRefresh != null) return
+        val dwell = Runnable {
+            pendingReturnRefresh = null
+            val minAge = armedReturnMinAgeMillis ?: return@Runnable
+            if (!isEligibleForReturnDwell()) return@Runnable // still armed: the next eligible edge restarts it
+            armedReturnMinAgeMillis = null
+            tryReturnRefresh(minAge)
+        }
+        pendingReturnRefresh = dwell
+        mainHandler.postDelayed(dwell, returnDwellMillis)
+    }
+
+    private fun stopReturnDwell() {
         pendingReturnRefresh?.let { mainHandler.removeCallbacks(it) }
         pendingReturnRefresh = null
     }
@@ -945,6 +972,7 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
             return
         }
         val useV2 = AudienzzPrebidMobile.isSmartRefreshV2Enabled()
+        smartRefreshUsesV2 = useV2
         Log.d(
             TAG,
             "enableSmartRefresh() adUnitId=${adView.adUnitId} — viewport tracking enabled (v2=$useV2), " +
@@ -958,9 +986,11 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
             useDirectionalGate = useV2,
             onBecameVisible = {
                 clearViewportBlock()
+                startReturnDwell()
             },
             onBecameHidden = {
                 refreshController.block(RefreshBlockReason.NOT_VISIBLE)
+                stopReturnDwell()
             },
         )
 

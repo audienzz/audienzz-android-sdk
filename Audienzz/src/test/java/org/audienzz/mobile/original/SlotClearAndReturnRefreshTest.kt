@@ -229,14 +229,56 @@ class SlotClearAndReturnRefreshTest {
         assertEquals("refreshed after a full dwell in view", 2, slot.responses.size)
     }
 
-    @Test fun `return distance 0 does not refresh a slot that is not refresh-eligible at the end of the dwell`() {
+    @Test fun `return distance 0 waits until the slot is refresh-eligible, then dwells`() {
+        // Coming back from above, the slot is in the viewport well before its top edge is.
+        val slot = Slot(AudienzzAdRequestContext())
+        slot.load()
+        slot.fill()
+        inViewport = false
+        slot.observer.dispatchOnPreDraw()
+        advance(11_000)
+
+        slot.handler.refreshOnReturn(minAgeMillis = 10_000, visibleDwellMillis = 1_000)
+        advance(3_000)
+        assertEquals("armed, but not eligible yet", 1, slot.responses.size)
+
+        inViewport = true
+        slot.observer.dispatchOnPreDraw() // the eligible edge
+        advance(999)
+        assertEquals(1, slot.responses.size)
+        advance(2)
+        assertEquals("refreshed a full dwell after becoming eligible", 2, slot.responses.size)
+    }
+
+    @Test fun `a dwell interrupted by losing eligibility restarts on the next eligible edge`() {
         val slot = Slot(AudienzzAdRequestContext())
         slot.load()
         slot.fill()
         advance(11_000)
         slot.handler.refreshOnReturn(minAgeMillis = 10_000, visibleDwellMillis = 1_000)
+        advance(600)
         inViewport = false
-        advance(1_100)
+        slot.observer.dispatchOnPreDraw() // ineligible again: dwell stopped, still armed
+        advance(2_000)
+        assertEquals(1, slot.responses.size)
+        inViewport = true
+        slot.observer.dispatchOnPreDraw()
+        advance(1_001)
+        assertEquals(2, slot.responses.size)
+    }
+
+    @Test fun `leaving the return distance disarms the return refresh`() {
+        val slot = Slot(AudienzzAdRequestContext())
+        slot.load()
+        slot.fill()
+        inViewport = false
+        slot.observer.dispatchOnPreDraw()
+        advance(11_000)
+        slot.handler.refreshOnReturn(minAgeMillis = 10_000, visibleDwellMillis = 1_000)
+        slot.handler.cancelReturnRefresh()
+        inViewport = true
+        slot.observer.dispatchOnPreDraw()
+        advance(2_000)
         assertEquals(1, slot.responses.size)
     }
 
