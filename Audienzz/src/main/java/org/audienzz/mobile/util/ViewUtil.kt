@@ -228,6 +228,90 @@ private fun ViewGroup.boundsChildrenForPrefetch(): Boolean =
     clipChildren || this is ScrollView || this is HorizontalScrollView || this is ScrollingView
 
 /**
+ * Signed distance in px from this view to the area it can be seen in, on whichever axis is
+ * farther: negative while it overlaps that area, 0 when touching, positive when it is that far
+ * outside. null when it cannot come into view as things stand — detached, hidden (itself or an
+ * ancestor), or inside a collapsed bounding ancestor.
+ *
+ * The same geometry as [isWithinPrefetchMargin] — every ancestor that bounds its children, then
+ * the window — measured instead of tested: the distance is the largest gap to any of those bounds.
+ * Both axes count, so a slot in a horizontal carousel is measured along the carousel too. For
+ * bounds that overlap each other (the normal case: nested containers) `distance <= m` matches
+ * `isWithinPrefetchMargin(m)`.
+ */
+fun View.distanceToVisibleAreaPx(): Int? {
+    if (!isShown) return null
+    val location = IntArray(2)
+    getLocationInWindow(location)
+    val left = location[0]
+    val top = location[1]
+    val right = left + width
+    val bottom = top + height
+
+    fun gap(boundLeft: Int, boundTop: Int, boundRight: Int, boundBottom: Int): Int = maxOf(
+        boundLeft - right,
+        left - boundRight,
+        boundTop - bottom,
+        top - boundBottom,
+    )
+
+    var distance = Int.MIN_VALUE
+    var ancestor = parent as? ViewGroup
+    while (ancestor != null) {
+        if (ancestor.boundsChildrenForPrefetch()) {
+            if (ancestor.width <= 0 || ancestor.height <= 0) return null
+            ancestor.getLocationInWindow(location)
+            distance = maxOf(
+                distance,
+                gap(location[0], location[1], location[0] + ancestor.width, location[1] + ancestor.height),
+            )
+        }
+        ancestor = ancestor.parent as? ViewGroup
+    }
+    val root = rootView
+    return maxOf(distance, gap(0, 0, root.width, root.height))
+}
+
+/**
+ * Persistent listener reporting [distanceToVisibleAreaPx] on every frame drawn while attached
+ * (scrolling, layout changes). Returns a function that removes it; removing it twice is harmless.
+ * Re-registers itself across detach/attach, since a detached view's tree observer is not the one
+ * it gets back.
+ */
+fun View.addDistanceListener(onDistance: (Int?) -> Unit): () -> Unit {
+    var registeredOn: ViewTreeObserver? = null
+    val preDraw = ViewTreeObserver.OnPreDrawListener {
+        onDistance(distanceToVisibleAreaPx())
+        true
+    }
+    fun register() {
+        val observer = viewTreeObserver
+        if (registeredOn === observer && observer.isAlive) return
+        registeredOn?.takeIf { it.isAlive }?.removeOnPreDrawListener(preDraw)
+        // A floating observer (registered before attach) is merged into the window's on attach, so
+        // the listener may already be there: never add it twice.
+        observer.removeOnPreDrawListener(preDraw)
+        observer.addOnPreDrawListener(preDraw)
+        registeredOn = observer
+    }
+    val attach = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) = register()
+        override fun onViewDetachedFromWindow(v: View) {
+            registeredOn?.takeIf { it.isAlive }?.removeOnPreDrawListener(preDraw)
+            registeredOn = null
+            onDistance(null)
+        }
+    }
+    addOnAttachStateChangeListener(attach)
+    register()
+    return {
+        removeOnAttachStateChangeListener(attach)
+        registeredOn?.takeIf { it.isAlive }?.removeOnPreDrawListener(preDraw)
+        registeredOn = null
+    }
+}
+
+/**
  * One-shot listener that fires [onReady] as soon as this view is within [marginDp] dp of the
  * visible screen area, then removes itself.
  *

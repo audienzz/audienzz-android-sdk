@@ -364,9 +364,43 @@ If raising it does not move the auction earlier, the ad component is not mountin
 | Setting | Ad config field (`config`) | Default |
 |---|---|---|
 | Lazy loading | `lazyLoad` | `true` — the auction waits for the viewport |
-| Prefetch margin | `prefetchDistanceDp` | `200` dp |
+| Prefetch margin | `prefetchDistanceDp` | `null` = no prefetch, the slot loads when it enters the viewport |
+| Clear distance | `clearDistanceDp` | `null` = off |
+| Refresh on return | `refreshOnReturnMinSeconds` | `null` = off |
+| Return distance | `refreshOnReturnDistanceDp` | `null` = the prefetch distance |
 
 Sizing follows the ad config too: `config.resizeToPrebidCreative` (default `true`) sizes the banner to the Prebid creative when GAM served it in a creative of another size. For a publisher-owned `AdManagerAdView`, set `AudienzzAdViewHandler.resizeToPrebidCreative` before `load`.
+
+**Keep ad views mounted; the SDK clears them.** Unmounting a banner when it leaves the viewport
+makes every remount a new slot with a new auction (`au_slot` +1, `hb_refresh_count` back to 0), and
+scrolling back and forth can request a slot several times without it ever being seen. With
+`clearDistanceDp` the SDK destroys the slot's ad once it is farther than that from the visible area
+(ending its OMID session), keeps the slot's height, and runs a new auction **in the same slot** when
+it comes back within `prefetchDistanceDp` (reported as a refresh). A slot between the two distances
+keeps its ad. `clearDistanceDp` needs lazy loading and must be larger than the prefetch and the
+return distance; otherwise it is ignored.
+
+**Refresh on return.** With `refreshOnReturnMinSeconds`, a slot that still shows its ad refreshes
+when it comes back within `refreshOnReturnDistanceDp` (default: the prefetch distance), if the ad is
+at least that many seconds old. The first approach after an ad loads is not a return. `0` as return
+distance means "back in view": the slot must stay in view and refresh-eligible for 1 s first, so a
+slot that is only scrolled past does not spend a request.
+
+All distances are measured to the visible area (the scroll viewport, or the window) on both axes,
+so they also apply along a horizontal carousel; leave a field `null` on a placement to switch it off
+there. Example:
+
+```json
+"config": {
+  "adType": "banner",
+  "refreshTimeSeconds": 30,
+  "lazyLoad": true,
+  "prefetchDistanceDp": 700,
+  "clearDistanceDp": 2000,
+  "refreshOnReturnMinSeconds": 10,
+  "refreshOnReturnDistanceDp": 0
+}
+```
 
 > **Default is lazy.** A remote-config banner waits until the slot comes within the prefetch margin. This is deliberate: a publisher who builds several below-fold placements on entering an article would otherwise buy fills the reader may never approach, and an unrendered fill cannot become an impression. Set `lazyLoad: false` on the ad config for slots that are always on screen.
 
