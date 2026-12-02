@@ -36,6 +36,23 @@ data class RemoteAdUnitConfig(
         }
 }
 
+/**
+ * Ad configs from backend JSON: one object or an array. Entries that are not ad configs are
+ * skipped, so one malformed entry does not drop the others.
+ */
+internal fun parseRemoteAdUnitConfigs(json: String): List<RemoteAdUnitConfig> {
+    val element = runCatching { anchorJson.parseToJsonElement(json) }.getOrNull() ?: return emptyList()
+    val items = when (element) {
+        is JsonArray -> element
+        is JsonObject -> listOf(element)
+        else -> emptyList()
+    }
+    return items.mapNotNull {
+        runCatching { anchorJson.decodeFromJsonElement(RemoteAdUnitConfig.serializer(), it) }
+            .getOrNull()
+    }
+}
+
 /** Reads `anchorConfig` leniently: unknown keys and wrongly typed values are skipped. */
 private val anchorJson = Json {
     ignoreUnknownKeys = true

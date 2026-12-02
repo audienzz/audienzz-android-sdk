@@ -29,6 +29,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `RemoteAdUnitConfig.anchorConfig` (`position`, `control`, `collapsible`,
   `colors.{background,hairline,tab,icon}.{light,dark}`) is read leniently and applied by
   `AudienzzAnchoredBannerView`; values the app sets win. The backend does not send it yet.
+- `AudienzzPrebidMobile.registerAdConfigs(json)` adds ad configs fetched outside the SDK (one
+  object or an array of the backend JSON; same id replaces, kept in memory and read before the
+  cache). For bridges that fetch the configs themselves, such as the Flutter plugin, so
+  `AudienzzAnchoredBannerView` can read them.
 
 ## 0.3.7
 

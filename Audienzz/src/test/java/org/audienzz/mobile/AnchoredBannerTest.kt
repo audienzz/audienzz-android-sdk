@@ -14,6 +14,7 @@ import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.admanager.AdManagerAdRequest
 import com.google.android.gms.ads.admanager.AdManagerAdView
 import io.mockk.Runs
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -21,9 +22,13 @@ import io.mockk.mockkConstructor
 import io.mockk.slot
 import io.mockk.unmockkAll
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.audienzz.mobile.api.config.RemoteAdUnitConfig
+import org.audienzz.mobile.api.config.parseRemoteAdUnitConfigs
+import org.audienzz.mobile.manager.RemoteConfigManager
 import org.audienzz.mobile.original.AudienzzAdViewHandler
+import org.audienzz.mobile.repository.RemoteConfigRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -157,6 +162,28 @@ class AnchoredBannerTest {
     @Test fun `a malformed anchorConfig does not drop the ad config`() {
         assertNull(config(anchorConfig = "\"oops\"").anchorConfig)
         assertNull(config(anchorConfig = """{"collapsible":"yes"}""").anchorConfig?.collapsible)
+    }
+
+    @Test fun `ad configs from outside the SDK are parsed and read before the cache`() {
+        val one = """{"id":"7","config":{"adType":"banner"},"gamConfig":{"adUnitPath":"/a",
+            "adSizes":["320x50"]},"prebidConfig":{"placementId":"","adSizes":[]},
+            "anchorConfig":{"position":"TOP"}}"""
+        val parsed = parseRemoteAdUnitConfigs(one)
+        assertEquals(listOf(7), parsed.map { it.id })
+        assertEquals("TOP", parsed.single().anchorConfig?.position)
+
+        val list = """[$one, {"id":8,"oops":true}, {"id":9,"config":{"adType":"banner"},
+            "gamConfig":{"adUnitPath":"/b","adSizes":["320x50"]},
+            "prebidConfig":{"placementId":"","adSizes":[]}}]"""
+        assertEquals(listOf(7, 9), parseRemoteAdUnitConfigs(list).map { it.id })
+        assertTrue(parseRemoteAdUnitConfigs("not json").isEmpty())
+
+        val repository = mockk<RemoteConfigRepository>()
+        coEvery { repository.getAdUnitConfig(any()) } returns null
+        val manager = RemoteConfigManager(repository)
+        manager.registerAdUnitConfigs(parseRemoteAdUnitConfigs(list))
+        assertEquals("/b", runBlocking { manager.getAdUnitConfig("9") }?.gamConfig?.adUnitPath)
+        assertNull(runBlocking { manager.getAdUnitConfig("8") })
     }
 
     @Test fun `hex parsing`() {
