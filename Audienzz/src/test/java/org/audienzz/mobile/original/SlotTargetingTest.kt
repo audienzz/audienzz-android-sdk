@@ -72,6 +72,31 @@ class SlotTargetingTest {
 
     // Prebid keywords merge
 
+    /**
+     * What Prebid itself puts on the wire: its own request model, given the global config the SDK
+     * builds and the ad unit's slot config, keeps the schain and sends the combined keywords.
+     */
+    @Test fun `Prebid's own bid request carries the combined keywords and keeps the schain`() {
+        AudienzzTargetingParams.addGlobalTargeting(key = "department", value = "accueil")
+        AudienzzPrebidMobile.setSchainObject(
+            """{"source":{"schain":{"ver":"1.0","complete":1,"nodes":[]}}}""",
+        )
+        try {
+            val request = org.prebid.mobile.rendering.models.openrtb.BidRequest()
+            request.setGlobalOrtbConfig(
+                SlotTargeting.prebidOrtbConfig(position, TargetingParams.getGlobalOrtbConfig()),
+            )
+            val sent = request.jsonObject
+            assertEquals(
+                "department=accueil,position=wideboard_3",
+                sent.getJSONObject("app").getJSONObject("content").getString("keywords"),
+            )
+            assertEquals("1.0", sent.getJSONObject("source").getJSONObject("schain").getString("ver"))
+        } finally {
+            AudienzzPrebidMobile.setSchainObject("{}")
+        }
+    }
+
     @Test fun `update with no values removes the key, add replaces the values`() {
         val slot = SlotTargeting()
         slot.set("k", listOf("1", "2"))
