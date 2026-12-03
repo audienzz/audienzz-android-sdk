@@ -73,6 +73,30 @@ class SlotTargetingTest {
     // Prebid keywords merge
 
     /**
+     * The React Native and Flutter plugins call `setSlotTargeting(Map)` by reflection, so they still
+     * build against SDKs without it. This is the shape they look up.
+     */
+    @Test fun `the bridges can reach setSlotTargeting by reflection`() {
+        listOf(
+            org.audienzz.mobile.AudienzzAdUnit::class.java,
+            org.audienzz.mobile.AudienzzRemoteBannerView::class.java,
+            org.audienzz.mobile.AudienzzRemoteConfigInterstitial::class.java,
+        ).forEach { type ->
+            assertTrue(
+                type.name,
+                type.methods.any {
+                    it.name == "setSlotTargeting" && it.parameterTypes.size == 1 &&
+                        it.parameterTypes[0].isAssignableFrom(Map::class.java)
+                },
+            )
+        }
+        val unit = org.audienzz.mobile.AudienzzBannerAdUnit("", 320, 50)
+        unit.javaClass.methods.first { it.name == "setSlotTargeting" }
+            .invoke(unit, mapOf("position" to listOf("wideboard_3")))
+        assertEquals(position, unit.getSlotTargeting())
+    }
+
+    /**
      * What Prebid itself puts on the wire: its own request model, given the global config the SDK
      * builds and the ad unit's slot config, keeps the schain and sends the combined keywords.
      */
