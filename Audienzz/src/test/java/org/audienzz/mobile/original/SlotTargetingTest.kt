@@ -72,6 +72,15 @@ class SlotTargetingTest {
 
     // Prebid keywords merge
 
+    @Test fun `update with no values removes the key, add replaces the values`() {
+        val slot = SlotTargeting()
+        slot.set("k", listOf("1", "2"))
+        slot.set("k", listOf("2"))
+        assertEquals(mapOf("k" to setOf("2")), slot.effective())
+        slot.update("k", listOf(" "))
+        assertEquals(emptyMap<String, Set<String>>(), slot.effective())
+    }
+
     @Test fun `no slot key-values clears the ad unit config`() {
         assertNull(SlotTargeting.prebidOrtbConfig(emptyMap(), global("department=accueil")))
     }

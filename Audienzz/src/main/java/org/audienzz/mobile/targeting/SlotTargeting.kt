@@ -22,6 +22,14 @@ internal class SlotTargeting {
         publisher[cleanKey] = cleanValues
     }
 
+    /** Like [set], but values that clean to nothing remove the key (as on iOS). */
+    @Synchronized
+    fun update(key: String, values: Collection<String>) {
+        val cleanKey = cleanKey(key) ?: return
+        val cleanValues = clean(values)
+        if (cleanValues.isEmpty()) publisher.remove(cleanKey) else publisher[cleanKey] = cleanValues
+    }
+
     /** Replaces the whole publisher layer; an empty map clears it. The remote layer is kept. */
     @Synchronized
     fun replace(targeting: Map<String, Collection<String>>) {

@@ -513,7 +513,7 @@ class AudienzzRemoteConfigInterstitial(
         slotTargeting.replace(targeting)
 
     /** Replaces the values of [key]. */
-    fun updateSlotTargeting(key: String, values: Set<String>) = slotTargeting.set(key, values)
+    fun updateSlotTargeting(key: String, values: Set<String>) = slotTargeting.update(key, values)
 
     /** Removes a key the publisher set. A key from the ad config's `targeting` stays. */
     fun removeSlotTargeting(key: String) = slotTargeting.remove(key)

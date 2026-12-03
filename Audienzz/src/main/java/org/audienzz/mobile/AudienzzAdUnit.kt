@@ -144,7 +144,7 @@ abstract class AudienzzAdUnit internal constructor(
         slotTargeting.replace(targeting)
 
     /** Replaces the values of [key]. */
-    fun updateSlotTargeting(key: String, values: Set<String>) = slotTargeting.set(key, values)
+    fun updateSlotTargeting(key: String, values: Set<String>) = slotTargeting.update(key, values)
 
     /** Removes a key the publisher set. A key from the remote ad config stays. */
     fun removeSlotTargeting(key: String) = slotTargeting.remove(key)
