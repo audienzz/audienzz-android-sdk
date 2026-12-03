@@ -95,7 +95,11 @@ class AudienzzInterstitialAdHandler @JvmOverloads constructor(
 
         // Global targeting and the SDK's keys go onto the built request, never the publisher's
         // builder (see AudienzzAdRequestContext.buildPublisherRequest).
-        val request = requestContext.buildRequest(gamRequestBuilder, isInterstitial = true)
+        val request = requestContext.buildRequest(
+            gamRequestBuilder,
+            isInterstitial = true,
+            slotTargeting = adUnit.getSlotTargeting(),
+        )
         if (!runPrebid) {
             // No Prebid attempt happened. Keep Google's render funnel, without a synthetic noBid.
             resultCallback(null, request, connectCallbacks(adLoadCallback, fullScreenContentCallback,

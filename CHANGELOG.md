@@ -3,6 +3,17 @@
 All notable changes to the Audienzz Android SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Per-slot key-values.** `addSlotTargeting(key, value)`, `addSlotTargeting(key, values)`,
+  `updateSlotTargeting`, `setSlotTargeting`, `removeSlotTargeting`, `clearSlotTargeting` and
+  `getSlotTargeting` on every `AudienzzAdUnit`, `AudienzzRemoteBannerView` and
+  `AudienzzRemoteConfigInterstitial`. Sent with every auction to GAM (over global targeting, under
+  the SDK's keys) and to Prebid through the Prebid ad unit's own global ORTB config, as
+  `app.content.keywords` combined with the global key-values so the slot does not drop them.
+  Remote-config ads also read a top-level `targeting` object from the ad config (string or list of
+  strings per key); the app's keys win. See `docs/ad-request-targeting.md`.
+
 ## 0.3.7
 
 - **Banners are sized to the Prebid creative.** When a Prebid bid renders through a GAM creative of

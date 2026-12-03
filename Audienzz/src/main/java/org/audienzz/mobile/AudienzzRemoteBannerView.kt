@@ -22,9 +22,11 @@ import org.audienzz.mobile.addentum.AudienzzAdViewUtils
 import org.audienzz.mobile.api.config.RemoteAdUnitConfig
 import org.audienzz.mobile.di.MainComponent
 import org.audienzz.mobile.original.AudienzzAdViewHandler
+import org.audienzz.mobile.targeting.SlotTargeting
 import org.audienzz.mobile.util.pxToDp
 
 @SuppressLint("ViewConstructor")
+@Suppress("TooManyFunctions")
 class AudienzzRemoteBannerView @JvmOverloads constructor(
     context: Context,
     private val adConfigId: String,
@@ -40,6 +42,9 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
 
     /** Stable logical placement, shared with replacement handlers. */
     var requestContext = org.audienzz.mobile.targeting.AudienzzAdRequestContext()
+
+    /** This slot's key-values: the ad config's `targeting`, overlaid by the publisher's calls. */
+    private val slotTargeting = SlotTargeting()
 
     private var adUnit: AudienzzBannerAdUnit? = null
     private var adView: AdManagerAdView? = null
@@ -378,6 +383,8 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             setAutoRefreshInterval(config.config.refreshTimeSeconds ?: 0)
         }
 
+        slotTargeting.setRemote(config.targeting)
+        adUnitLocal.slotTargeting = slotTargeting
         adUnit = adUnitLocal
 
         val handler = AudienzzAdViewHandler(
@@ -446,6 +453,37 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             externalAdListener?.onAdImpression()
         }
     }
+
+    /**
+     * Adds a key-value sent on every auction of this slot only: to Google Ad Manager as custom
+     * targeting and to Prebid inside `app.content.keywords`. Wins over the same key in the ad
+     * config's `targeting`. See [AudienzzAdUnit.addSlotTargeting]. May be called before the ad
+     * config arrives; it applies from the next auction.
+     */
+    fun addSlotTargeting(key: String, value: String) = slotTargeting.set(key, listOf(value))
+
+    /** Multi-value form of [addSlotTargeting]. */
+    fun addSlotTargeting(key: String, values: Set<String>) = slotTargeting.set(key, values)
+
+    /**
+     * Replaces every key the publisher set with [targeting]; an empty map clears them. Keys from
+     * the ad config's `targeting` stay. For declarative callers such as the React Native and
+     * Flutter bridges.
+     */
+    fun setSlotTargeting(targeting: Map<String, Collection<String>>) =
+        slotTargeting.replace(targeting)
+
+    /** Replaces the values of [key]. */
+    fun updateSlotTargeting(key: String, values: Set<String>) = slotTargeting.update(key, values)
+
+    /** Removes a key the publisher set. A key from the ad config's `targeting` stays. */
+    fun removeSlotTargeting(key: String) = slotTargeting.remove(key)
+
+    /** Removes every key the publisher set. Keys from the ad config's `targeting` stay. */
+    fun clearSlotTargeting() = slotTargeting.clear()
+
+    /** The key-values this slot's next auction sends. */
+    fun getSlotTargeting(): Map<String, Set<String>> = slotTargeting.effective()
 
     companion object {
         private const val TAG = "AudienzzRemoteConfigBannerView"
