@@ -63,13 +63,15 @@ The SDK preserves publisher key-values outside its reserved names, and a publish
 SDK's. This holds for every original-API ad type on every platform: banners (including remote and
 GAM-only ones), interstitials, remote interstitials, rewarded, native and multiformat.
 
-Every auction's GAM request is assembled from three layers, later ones winning a name clash:
+Every auction's GAM request is assembled from four layers, later ones winning a name clash:
 
 1. **The publisher's per-request key-values** — on the `AdManagerRequest` (iOS) or
    `AdManagerAdRequest.Builder` (Android) passed to the ad.
 2. **Global targeting** — `addGlobalTargeting` (iOS `AUTargeting`, Android
    `AudienzzTargetingParams`, and the React Native / Flutter `Targeting` APIs, which forward to them).
-3. **The SDK's keys** — `au_sdk`, `au_page_seq`, `au_slot`, `hb_refresh_count` and any reserved
+3. **The ad's own key-values** — `addSlotTargeting` on the ad, over the ad config's `targeting`
+   (see "Per-slot key-values" below).
+4. **The SDK's keys** — `au_sdk`, `au_page_seq`, `au_slot`, `hb_refresh_count` and any reserved
    bridge keys. `removeGlobalTargeting` / `clearGlobalTargeting` cannot remove them, and a publisher
    key of the same name is replaced (or removed for interstitial `au_slot`).
 
@@ -82,6 +84,56 @@ Prebid then adds its bid keys (`hb_pb`, `hb_bidder`, …). On iOS, Prebid first 
 removed except the bid keys Prebid set in that auction. On Android, Prebid only removes keys it set
 itself. Either way, a publisher key survives Prebid, and a Prebid bid key wins on its own name — a
 publisher key cannot fake a bid. Avoid naming your own keys after Prebid's bid keywords.
+
+## Per-slot key-values
+
+Global targeting is the same for every ad. A key-value for **one** slot, such as
+`position = wideboard_3` for the third wideboard on the home page, is set on the ad itself:
+
+```kotlin
+adUnit.addSlotTargeting("position", "wideboard_3")   // AudienzzAdUnit, AudienzzRemoteBannerView, AudienzzRemoteConfigInterstitial
+```
+
+`addSlotTargeting(key, values)`, `updateSlotTargeting`, `removeSlotTargeting`, `clearSlotTargeting`
+and `getSlotTargeting` mirror the global API; `setSlotTargeting(map)` replaces all of the app's slot
+keys at once (an empty map clears them), for declarative callers such as the React Native and
+Flutter bridges. Changes apply from the ad's next auction. A remote-config banner or interstitial
+accepts them before its ad config has arrived and hands them to the ad it builds.
+
+**From the ad config.** A remote-config ad also takes key-values from a top-level `targeting` object
+in its ad config (next to `config`, `gamConfig` and `prebidConfig`), each value a string or a list
+of strings:
+
+```json
+{ "id": "…", "config": { … }, "gamConfig": { … }, "prebidConfig": { … },
+  "targeting": { "position": "wideboard_3", "zone": ["home", "top"] } }
+```
+
+Anything else in the object is ignored, and a malformed `targeting` never fails the ad config. A key
+the app sets wins over the same key from the ad config; `clearSlotTargeting` and `setSlotTargeting`
+change only the app's keys. *This field is a proposal for the ws-sdk-config backend; until the
+backend sends it, slot key-values come from the app only.*
+
+**Where they go, every auction:**
+
+- **GAM**: layer 3 above. A slot key overrides a global key of the same name for this ad only; it
+  cannot override the SDK's keys.
+- **Prebid**: Prebid Mobile has an ad-unit-level global ORTB config (`AdUnit.setGlobalOrtbConfig`)
+  that it deep-merges over the app-wide one (`TargetingParams.setGlobalOrtbConfig`) for that ad unit
+  only. Key-values travel in `app.content.keywords` as one `key=value,key=value` string, and Prebid
+  replaces a string rather than merging it, so the SDK sends the **combined** string for the slot,
+  e.g. `department=accueil,position=wideboard_3`: the current global key-values with the slot's
+  keys replaced and added. Everything else in the global config (schain, content data, SDK
+  metadata) is untouched. An ad without slot key-values sends the global config unchanged.
+  Multiformat ads (`AudienzzPrebidAdUnit`) have no ad-unit-level ORTB config in Prebid and take no
+  slot key-values.
+
+Keys may not contain `,` or `=` (they would break the string) and are dropped; a value with commas
+is split into several values, as global targeting does.
+
+*Open question:* whether Xandr matches its line-item key-value targeting on `app.content.keywords`
+in app requests is not yet confirmed. Check with a request capture and Xandr debug before relying on
+it.
 
 ## Internal extension point
 

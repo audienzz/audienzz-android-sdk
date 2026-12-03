@@ -798,7 +798,7 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         builder.applyPublisherProvidedId(AudienzzPrebidMobile.ppidManager?.getPpid())
         // Global targeting and the SDK's keys go onto the built request, not this retained
         // builder (see AudienzzAdRequestContext.buildPublisherRequest).
-        return requestContext.buildRequest(builder)
+        return requestContext.buildRequest(builder, slotTargeting = adUnit.getSlotTargeting())
     }
 
     /**

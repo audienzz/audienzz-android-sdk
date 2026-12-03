@@ -5,9 +5,11 @@ import android.os.Looper
 import android.util.Log
 import androidx.annotation.IntRange
 import org.audienzz.mobile.api.data.AudienzzBidInfo
+import org.audienzz.mobile.targeting.SlotTargeting
 import org.prebid.mobile.AdUnit
 import org.prebid.mobile.AudienzzBidResponseAccessor
 import org.prebid.mobile.OnCompleteListener
+import org.prebid.mobile.TargetingParams
 import org.prebid.mobile.api.original.OnFetchDemandResult
 
 /**
@@ -65,6 +67,12 @@ abstract class AudienzzAdUnit internal constructor(
         }
 
     /**
+     * This slot's key-values. A remote-config ad shares its view's holder, so the remote layer
+     * (`targeting` in the ad config) and the publisher's calls on the view reach the same auctions.
+     */
+    internal var slotTargeting = SlotTargeting()
+
+    /**
      * Configured refresh interval in milliseconds; 0 disables refresh.
      *
      * Owned by Audienzz and deliberately never handed to Prebid. Prebid's `autoRefreshDelay` stays
@@ -116,6 +124,51 @@ abstract class AudienzzAdUnit internal constructor(
     )
     fun stopAutoRefresh() = Unit
 
+    /**
+     * Adds a key-value sent on every auction of this slot only: to Google Ad Manager as custom
+     * targeting (over global targeting, under the SDK's own keys) and to Prebid inside
+     * `app.content.keywords` (after the global key-values, replacing a global pair with the same
+     * key). Replaces any value set before for [key]. Blank keys and values are ignored.
+     */
+    fun addSlotTargeting(key: String, value: String) = slotTargeting.set(key, listOf(value))
+
+    /** Multi-value form of [addSlotTargeting]. */
+    fun addSlotTargeting(key: String, values: Set<String>) = slotTargeting.set(key, values)
+
+    /**
+     * Replaces every key the publisher set with [targeting]; an empty map clears them. Keys from
+     * the remote ad config stay. For declarative callers such as the React Native and
+     * Flutter bridges.
+     */
+    fun setSlotTargeting(targeting: Map<String, Collection<String>>) =
+        slotTargeting.replace(targeting)
+
+    /** Replaces the values of [key]. */
+    fun updateSlotTargeting(key: String, values: Set<String>) = slotTargeting.set(key, values)
+
+    /** Removes a key the publisher set. A key from the remote ad config stays. */
+    fun removeSlotTargeting(key: String) = slotTargeting.remove(key)
+
+    /** Removes every key the publisher set. Keys from the remote ad config stay. */
+    fun clearSlotTargeting() = slotTargeting.clear()
+
+    /** The key-values this slot's next auction sends: remote ad config, then the publisher's. */
+    fun getSlotTargeting(): Map<String, Set<String>> = slotTargeting.effective()
+
+    /**
+     * Hands this auction's slot key-values to Prebid as the ad unit's own ORTB config (or clears
+     * it). Run right before every `fetchDemand`, so it reflects the global key-values as they are
+     * at that moment.
+     */
+    private fun applySlotTargetingToPrebid() {
+        adUnit.setGlobalOrtbConfig(
+            SlotTargeting.prebidOrtbConfig(
+                slotTargeting.effective(),
+                TargetingParams.getGlobalOrtbConfig(),
+            ),
+        )
+    }
+
     fun destroy() {
         cancelPendingDemand?.invoke()
         cancelPendingDemand = null
@@ -155,6 +208,7 @@ abstract class AudienzzAdUnit internal constructor(
         demandHandler.postDelayed(timeout,
             demandTimeoutMillis ?: (AudienzzPrebidMobile.timeoutMillis.toLong().coerceAtLeast(1) + 250))
         try {
+            applySlotTargetingToPrebid()
             adUnit.fetchDemand(adObj, OnCompleteListener { resultCode ->
                 if (Looper.myLooper() == Looper.getMainLooper()) {
                     complete(AudienzzResultCode.getResultCode(resultCode))
@@ -173,6 +227,7 @@ abstract class AudienzzAdUnit internal constructor(
     fun fetchDemand(listener: (AudienzzBidInfo) -> Unit) {
         val onFetchDemandResult =
             OnFetchDemandResult { bidInfo -> listener(AudienzzBidInfo(bidInfo)) }
+        applySlotTargetingToPrebid()
         adUnit.fetchDemand(onFetchDemandResult)
     }
 

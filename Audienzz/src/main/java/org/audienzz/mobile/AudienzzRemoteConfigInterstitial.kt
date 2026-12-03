@@ -1,8 +1,8 @@
 package org.audienzz.mobile
 
 import android.app.Activity
-import android.os.SystemClock
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.LoadAdError
@@ -20,11 +20,12 @@ import org.audienzz.mobile.di.MainComponent
 import org.audienzz.mobile.original.AudienzzInterstitialAdHandler
 import org.audienzz.mobile.original.callbacks.AudienzzFullScreenContentCallback
 import org.audienzz.mobile.original.callbacks.AudienzzInterstitialAdLoadCallback
-import org.audienzz.mobile.util.getActivity
-import java.util.UUID
-import java.lang.ref.WeakReference
+import org.audienzz.mobile.targeting.SlotTargeting
 import org.audienzz.mobile.util.AppForegroundMonitor
 import org.audienzz.mobile.util.AudienzzDiagnostics
+import org.audienzz.mobile.util.getActivity
+import java.lang.ref.WeakReference
+import java.util.UUID
 
 /**
  * Remote fullscreen inventory.
@@ -87,6 +88,9 @@ class AudienzzRemoteConfigInterstitial(
 
     /** Test seam: sees each ad unit a load builds, with the capabilities it will request. */
     internal var onAdUnitBuilt: ((AudienzzInterstitialAdUnit) -> Unit)? = null
+
+    /** This slot's key-values: the ad config's `targeting`, overlaid by the publisher's calls. */
+    private val slotTargeting = SlotTargeting()
 
     private var generation = 0
     private var loading = false
@@ -327,6 +331,8 @@ class AudienzzRemoteConfigInterstitial(
         // the next accepted load, so it cannot discard inventory, interrupt a presentation or cause
         // a request of its own.
         interstitial.capabilities = InterstitialCapabilities.resolve(config.prebidConfig)
+        slotTargeting.setRemote(config.targeting)
+        interstitial.slotTargeting = slotTargeting
         onAdUnitBuilt?.invoke(interstitial)
 
         val interstitialHandler = AudienzzInterstitialAdHandler(
@@ -486,6 +492,37 @@ class AudienzzRemoteConfigInterstitial(
         discardReported = true
         emit("discardedWithoutImpression", reason)
     }
+
+    /**
+     * Adds a key-value sent on every auction of this slot only: to Google Ad Manager as custom
+     * targeting and to Prebid inside `app.content.keywords`. Wins over the same key in the ad
+     * config's `targeting`. See [AudienzzAdUnit.addSlotTargeting]. May be called before the ad
+     * config arrives; it applies from the next auction.
+     */
+    fun addSlotTargeting(key: String, value: String) = slotTargeting.set(key, listOf(value))
+
+    /** Multi-value form of [addSlotTargeting]. */
+    fun addSlotTargeting(key: String, values: Set<String>) = slotTargeting.set(key, values)
+
+    /**
+     * Replaces every key the publisher set with [targeting]; an empty map clears them. Keys from
+     * the ad config's `targeting` stay. For declarative callers such as the React Native and
+     * Flutter bridges.
+     */
+    fun setSlotTargeting(targeting: Map<String, Collection<String>>) =
+        slotTargeting.replace(targeting)
+
+    /** Replaces the values of [key]. */
+    fun updateSlotTargeting(key: String, values: Set<String>) = slotTargeting.set(key, values)
+
+    /** Removes a key the publisher set. A key from the ad config's `targeting` stays. */
+    fun removeSlotTargeting(key: String) = slotTargeting.remove(key)
+
+    /** Removes every key the publisher set. Keys from the ad config's `targeting` stay. */
+    fun clearSlotTargeting() = slotTargeting.clear()
+
+    /** The key-values this slot's next auction sends. */
+    fun getSlotTargeting(): Map<String, Set<String>> = slotTargeting.effective()
 
     companion object {
         private const val TAG = "AudienzzRemoteConfigInterstitial"

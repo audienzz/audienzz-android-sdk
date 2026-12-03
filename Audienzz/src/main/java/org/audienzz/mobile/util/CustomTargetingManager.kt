@@ -107,14 +107,25 @@ class CustomTargetingManager(
      * request, because a builder only ever accumulates. Built through a scratch builder so values
      * are encoded exactly as Google encodes them (multi-value keys included).
      */
-    fun applyToGamRequest(request: AdManagerAdRequest) {
-        val layered = applyToGamRequestBuilder(AdManagerAdRequest.Builder()).build().customTargeting
+    @JvmOverloads
+    fun applyToGamRequest(
+        request: AdManagerAdRequest,
+        slotTargeting: Map<String, Set<String>> = emptyMap(),
+    ) {
+        val layered = applyToGamRequestBuilder(AdManagerAdRequest.Builder(), slotTargeting)
+            .build()
+            .customTargeting
         request.customTargeting.putAll(layered)
     }
 
-    /** For GAM requests - apply global targeting to a target AdManagerAdRequest.Builder */
+    /**
+     * For GAM requests - apply global targeting, then the slot's own key-values
+     * ([slotTargeting], see `AudienzzAdUnit.addSlotTargeting`), then the SDK's keys.
+     */
+    @JvmOverloads
     fun applyToGamRequestBuilder(
         requestBuilder: AdManagerAdRequest.Builder,
+        slotTargeting: Map<String, Set<String>> = emptyMap(),
     ): AdManagerAdRequest.Builder {
         // Publisher keys first, then SDK keys — reserved keys always win.
         targetingMap.forEach { (key, value) ->
@@ -122,6 +133,14 @@ class CustomTargetingManager(
                 requestBuilder.addCustomTargeting(key, value.split(","))
             } else {
                 requestBuilder.addCustomTargeting(key, value)
+            }
+        }
+        // The slot's own key-values win over global ones, never over the SDK's below.
+        slotTargeting.forEach { (key, values) ->
+            if (values.size == 1) {
+                requestBuilder.addCustomTargeting(key, values.first())
+            } else {
+                requestBuilder.addCustomTargeting(key, values.sorted())
             }
         }
 
@@ -135,6 +154,9 @@ class CustomTargetingManager(
         Log.d(TAG, "  au_sdk = $sdkPlatformVersion")
         reservedTargetingMap.forEach { (key, value) -> Log.d(TAG, "  $key = $value [reserved]") }
         targetingMap.forEach { (key, value) -> Log.d(TAG, "  $key = $value") }
+        slotTargeting.forEach { (key, values) ->
+            Log.d(TAG, "  $key = ${values.joinToString(",")} [slot]")
+        }
 
         return requestBuilder
     }
