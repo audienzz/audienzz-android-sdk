@@ -61,6 +61,25 @@ data class RemoteConfig(
      */
     @SerialName("refreshOnBack")
     private val refreshOnBackJson: JsonElement? = null,
+    /**
+     * Distance (dp) from the visible area beyond which the SDK destroys the slot's ad, keeping its
+     * size, and re-auctions in the same slot when it comes back within the prefetch distance. Read
+     * leniently (see [clearDistanceDp]).
+     */
+    @SerialName("clearDistanceDp")
+    private val clearDistanceDpJson: JsonElement? = null,
+    /**
+     * A slot that still shows its ad refreshes when it comes back (see [refreshOnReturnDistanceDp])
+     * if the ad is at least this many seconds old. Read leniently (see [refreshOnReturnMinSeconds]).
+     */
+    @SerialName("refreshOnReturnMinSeconds")
+    private val refreshOnReturnMinSecondsJson: JsonElement? = null,
+    /**
+     * Distance (dp) at which a slot counts as "back" for [refreshOnReturnMinSeconds]. null uses the
+     * effective prefetch distance. Read leniently (see [refreshOnReturnDistanceDp]).
+     */
+    @SerialName("refreshOnReturnDistanceDp")
+    private val refreshOnReturnDistanceDpJson: JsonElement? = null,
 ) {
     /**
      * true only for a JSON boolean `true`. Off (absent, or any other value), a gallery ad is kept
@@ -76,17 +95,32 @@ data class RemoteConfig(
      * [org.audienzz.mobile.AudienzzGalleryAds] then uses its default.
      */
     val preloadDistancePages: Int?
-        get() {
-            val value = (preloadDistancePagesJson as? JsonPrimitive)
-                ?.takeUnless { it.isString }
-                ?.doubleOrNull
-                ?: return null
-            return if (value >= 0 && value == Math.floor(value) && value <= Int.MAX_VALUE) {
-                value.toInt()
-            } else {
-                null
-            }
-        }
+        get() = preloadDistancePagesJson.nonNegativeWholeNumber()
+
+    /** A non-negative whole number of dp, else null (off). */
+    val clearDistanceDp: Int?
+        get() = clearDistanceDpJson.nonNegativeWholeNumber()
+
+    /** A non-negative whole number of seconds, else null (off). */
+    val refreshOnReturnMinSeconds: Int?
+        get() = refreshOnReturnMinSecondsJson.nonNegativeWholeNumber()
+
+    /** A non-negative whole number of dp, else null (the effective prefetch distance). */
+    val refreshOnReturnDistanceDp: Int?
+        get() = refreshOnReturnDistanceDpJson.nonNegativeWholeNumber()
+}
+
+/** A JSON number that is a non-negative whole number fitting an Int, else null. */
+private fun JsonElement?.nonNegativeWholeNumber(): Int? {
+    val value = (this as? JsonPrimitive)
+        ?.takeUnless { it.isString }
+        ?.doubleOrNull
+        ?: return null
+    return if (value >= 0 && value == Math.floor(value) && value <= Int.MAX_VALUE) {
+        value.toInt()
+    } else {
+        null
+    }
 }
 
 @Serializable
