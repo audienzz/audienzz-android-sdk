@@ -39,7 +39,7 @@ enum class RefreshBlockReason {
 }
 
 /**
- * Why a request is being made. The four kinds have different eligibility rules, so they are not
+ * Why a request is being made. The kinds have different eligibility rules, so they are not
  * interchangeable: only [PERIODIC_REFRESH] is governed by the refresh interval and the full block
  * set, while a first load keeps its lazy/prefetch behaviour.
  */
@@ -55,4 +55,12 @@ enum class RefreshRequestReason {
 
     /** A bounded retry after a failed load. */
     LOAD_RETRY,
+
+    /**
+     * Ad config `refreshOnReturnMinSeconds`: a slot that still shows its ad came back within its
+     * return distance and the ad is old enough. Exempt from the viewport blocks like [FIRST_LOAD]:
+     * with a return distance above 0 the replacement is fetched off screen on purpose, and with 0
+     * the SDK has already checked refresh eligibility itself.
+     */
+    RETURN_REFRESH,
 }

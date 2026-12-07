@@ -2,6 +2,7 @@ package org.audienzz.mobile.api.config
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -19,6 +20,13 @@ data class RemoteAdUnitConfig(
     val gamConfig: RemoteGamConfig,
     @SerialName("prebidConfig")
     val prebidConfig: RemotePrebidConfig,
+    /**
+     * Anchor ad settings for `AudienzzAnchoredBannerView`. Held as raw JSON and read leniently (see
+     * [anchorConfig]), so a malformed block cannot drop the whole ad config. Not sent by the backend
+     * yet.
+     */
+    @SerialName("anchorConfig")
+    private val anchorConfigJson: JsonElement? = null,
     /**
      * This slot's key-values (proposed backend contract): an object of key → string or array of
      * strings. Held as raw JSON and read leniently (see [targeting]), so a malformed value cannot
@@ -46,6 +54,67 @@ data class RemoteAdUnitConfig(
                 if (values.isEmpty()) null else key to values.toSet()
             }.toMap()
         }
+
+    /** The decoded `anchorConfig`, or null when absent or not an object of the expected shape. */
+    val anchorConfig: RemoteAnchorConfig?
+        get() = (anchorConfigJson as? JsonObject)?.let {
+            runCatching { anchorJson.decodeFromJsonElement(RemoteAnchorConfig.serializer(), it) }
+                .getOrNull()
+        }
+}
+
+/**
+ * Ad configs from backend JSON: one object or an array. Entries that are not ad configs are
+ * skipped, so one malformed entry does not drop the others.
+ */
+internal fun parseRemoteAdUnitConfigs(json: String): List<RemoteAdUnitConfig> {
+    val element = runCatching { anchorJson.parseToJsonElement(json) }.getOrNull() ?: return emptyList()
+    val items = when (element) {
+        is JsonArray -> element
+        is JsonObject -> listOf(element)
+        else -> emptyList()
+    }
+    return items.mapNotNull {
+        runCatching { anchorJson.decodeFromJsonElement(RemoteAdUnitConfig.serializer(), it) }
+            .getOrNull()
+    }
+}
+
+/** Reads `anchorConfig` leniently: unknown keys and wrongly typed values are skipped. */
+private val anchorJson = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    isLenient = true
+}
+
+/** Backend `anchorConfig`. Every value is optional; values the app sets on the anchor win. */
+@Serializable
+data class RemoteAnchorConfig(
+    /** `BOTTOM` / `TOP`. */
+    @SerialName("position")
+    val position: String? = null,
+    /** `NONE` / `COLLAPSE` / `CLOSE`. */
+    @SerialName("control")
+    val control: String? = null,
+    @SerialName("collapsible")
+    val collapsible: Boolean? = null,
+    @SerialName("colors")
+    val colors: Colors? = null,
+) {
+    /** Hex colors (`#RGB`, `#RRGGBB`, `#RRGGBBAA`) for light and dark mode. */
+    @Serializable
+    data class ColorPair(
+        @SerialName("light") val light: String? = null,
+        @SerialName("dark") val dark: String? = null,
+    )
+
+    @Serializable
+    data class Colors(
+        @SerialName("background") val background: ColorPair? = null,
+        @SerialName("hairline") val hairline: ColorPair? = null,
+        @SerialName("tab") val tab: ColorPair? = null,
+        @SerialName("icon") val icon: ColorPair? = null,
+    )
 }
 
 @Serializable
@@ -89,6 +158,25 @@ data class RemoteConfig(
      */
     @SerialName("refreshOnBack")
     private val refreshOnBackJson: JsonElement? = null,
+    /**
+     * Distance (dp) from the visible area beyond which the SDK destroys the slot's ad, keeping its
+     * size, and re-auctions in the same slot when it comes back within the prefetch distance. Read
+     * leniently (see [clearDistanceDp]).
+     */
+    @SerialName("clearDistanceDp")
+    private val clearDistanceDpJson: JsonElement? = null,
+    /**
+     * A slot that still shows its ad refreshes when it comes back (see [refreshOnReturnDistanceDp])
+     * if the ad is at least this many seconds old. Read leniently (see [refreshOnReturnMinSeconds]).
+     */
+    @SerialName("refreshOnReturnMinSeconds")
+    private val refreshOnReturnMinSecondsJson: JsonElement? = null,
+    /**
+     * Distance (dp) at which a slot counts as "back" for [refreshOnReturnMinSeconds]. null uses the
+     * effective prefetch distance. Read leniently (see [refreshOnReturnDistanceDp]).
+     */
+    @SerialName("refreshOnReturnDistanceDp")
+    private val refreshOnReturnDistanceDpJson: JsonElement? = null,
 ) {
     /**
      * true only for a JSON boolean `true`. Off (absent, or any other value), a gallery ad is kept
@@ -104,17 +192,32 @@ data class RemoteConfig(
      * [org.audienzz.mobile.AudienzzGalleryAds] then uses its default.
      */
     val preloadDistancePages: Int?
-        get() {
-            val value = (preloadDistancePagesJson as? JsonPrimitive)
-                ?.takeUnless { it.isString }
-                ?.doubleOrNull
-                ?: return null
-            return if (value >= 0 && value == Math.floor(value) && value <= Int.MAX_VALUE) {
-                value.toInt()
-            } else {
-                null
-            }
-        }
+        get() = preloadDistancePagesJson.nonNegativeWholeNumber()
+
+    /** A non-negative whole number of dp, else null (off). */
+    val clearDistanceDp: Int?
+        get() = clearDistanceDpJson.nonNegativeWholeNumber()
+
+    /** A non-negative whole number of seconds, else null (off). */
+    val refreshOnReturnMinSeconds: Int?
+        get() = refreshOnReturnMinSecondsJson.nonNegativeWholeNumber()
+
+    /** A non-negative whole number of dp, else null (the effective prefetch distance). */
+    val refreshOnReturnDistanceDp: Int?
+        get() = refreshOnReturnDistanceDpJson.nonNegativeWholeNumber()
+}
+
+/** A JSON number that is a non-negative whole number fitting an Int, else null. */
+private fun JsonElement?.nonNegativeWholeNumber(): Int? {
+    val value = (this as? JsonPrimitive)
+        ?.takeUnless { it.isString }
+        ?.doubleOrNull
+        ?: return null
+    return if (value >= 0 && value == Math.floor(value) && value <= Int.MAX_VALUE) {
+        value.toInt()
+    } else {
+        null
+    }
 }
 
 @Serializable

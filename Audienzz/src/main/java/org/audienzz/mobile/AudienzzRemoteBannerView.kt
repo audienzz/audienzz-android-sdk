@@ -2,13 +2,16 @@ package org.audienzz.mobile
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Bundle
 import android.util.AttributeSet
 import android.util.Log
 import android.view.Gravity
 import android.widget.FrameLayout
+import com.google.ads.mediation.admob.AdMobAdapter
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.admanager.AdManagerAdRequest
 import com.google.android.gms.ads.admanager.AdManagerAdView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -22,8 +25,12 @@ import org.audienzz.mobile.addentum.AudienzzAdViewUtils
 import org.audienzz.mobile.api.config.RemoteAdUnitConfig
 import org.audienzz.mobile.di.MainComponent
 import org.audienzz.mobile.original.AudienzzAdViewHandler
+import org.audienzz.mobile.slot.SlotDistanceZones
 import org.audienzz.mobile.targeting.SlotTargeting
+import org.audienzz.mobile.util.AudienzzDiagnostics
+import org.audienzz.mobile.util.addDistanceListener
 import org.audienzz.mobile.util.pxToDp
+import java.util.UUID
 
 @SuppressLint("ViewConstructor")
 @Suppress("TooManyFunctions")
@@ -79,9 +86,72 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
     internal fun resolveLazyLoad(config: RemoteAdUnitConfig): Boolean =
         config.config.lazyLoad ?: DEFAULT_LAZY_LOAD
 
-    /** Resolved prefetch margin in dp: the ad config's `prefetchDistanceDp`, then 200 dp. */
+    /**
+     * Resolved prefetch margin in dp: the ad config's `prefetchDistanceDp`, else 0 — no prefetch,
+     * the slot loads when it enters the viewport. (Before slot clearing, null meant a hidden 200 dp;
+     * the backend migrates such configs to an explicit 200.)
+     */
     internal fun resolvePrefetchMarginDp(config: RemoteAdUnitConfig): Int =
         config.config.prefetchDistanceDp ?: DEFAULT_PREFETCH_DISTANCE_DP
+
+    /**
+     * Distance-driven slot behaviour from the ad config, or null when none applies (the default):
+     * - `clearDistanceDp`: farther than this from the visible area, the slot's ad is destroyed
+     *   (its OMID session ends) and the slot keeps its size; coming back within the prefetch
+     *   distance runs a new auction in the same slot. Needs lazy loading (with eager loading the
+     *   rebuilt slot would re-auction at once) and must exceed both the prefetch and the return
+     *   distance; otherwise it is ignored.
+     * - `refreshOnReturnMinSeconds` / `refreshOnReturnDistanceDp`: a slot that still shows its ad
+     *   refreshes when it comes back within the return distance (default: the prefetch distance)
+     *   and the ad is at least that old.
+     * Gallery slots are excluded: they follow their gallery's pages, not the scroll position.
+     */
+    internal fun resolveSlotDistanceSettings(config: RemoteAdUnitConfig): SlotDistanceSettings? {
+        if (galleryMode) return null
+        val prefetchDp = resolvePrefetchMarginDp(config)
+        val returnMinSeconds = config.config.refreshOnReturnMinSeconds
+        val returnDistanceDp = returnMinSeconds?.let { config.config.refreshOnReturnDistanceDp ?: prefetchDp }
+        val requestedClearDp = config.config.clearDistanceDp
+        val clearDp = requestedClearDp?.takeIf {
+            resolveLazyLoad(config) && it > prefetchDp && (returnDistanceDp == null || it > returnDistanceDp)
+        }
+        if (requestedClearDp != null && clearDp == null) {
+            Log.w(
+                TAG,
+                "clearDistanceDp=$requestedClearDp ignored for id=$adConfigId: needs lazyLoad and a value " +
+                    "above prefetchDistanceDp=$prefetchDp and refreshOnReturnDistanceDp=$returnDistanceDp",
+            )
+            AudienzzDiagnostics.log(
+                "slot", "config-invalid",
+                "slot" to adConfigId,
+                "clearDistanceDp" to requestedClearDp,
+                "prefetchDistanceDp" to prefetchDp,
+                "returnDistanceDp" to returnDistanceDp,
+            )
+        }
+        if (clearDp == null && returnMinSeconds == null) return null
+        return SlotDistanceSettings(clearDp, returnMinSeconds, returnDistanceDp)
+    }
+
+    internal data class SlotDistanceSettings(
+        val clearDistanceDp: Int?,
+        val refreshOnReturnMinSeconds: Int?,
+        val refreshOnReturnDistanceDp: Int?,
+    )
+
+    /** The ad config the current slot was built from, kept to rebuild it after a clear. */
+    private var currentConfig: RemoteAdUnitConfig? = null
+    private var slotDistanceSettings: SlotDistanceSettings? = null
+    private var slotZones: SlotDistanceZones? = null
+    private var removeDistanceListener: (() -> Unit)? = null
+    private var resetPending = false
+
+    /**
+     * Height kept for a cleared slot until its replacement creative arrives, so clearing (and the
+     * unloaded replacement ad view, which measures to its largest requested size) never moves the
+     * content around it. Ignored when the parent fixes this view's height (React Native).
+     */
+    private var clearedPlaceholderHeightPx: Int? = null
 
     /**
      * Associate this banner with a screen the SDK can't infer from the view tree — a Jetpack Compose
@@ -128,7 +198,24 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         adView?.destroy()
         adView = null
         removeAllViews()
+        stopSlotDistanceMonitor()
+        currentConfig = null
         scope.cancel()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val placeholder = clearedPlaceholderHeightPx
+        if (placeholder != null && MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.EXACTLY) {
+            val available = MeasureSpec.getSize(heightMeasureSpec)
+            val height = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.AT_MOST) {
+                minOf(placeholder, available)
+            } else {
+                placeholder
+            }
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+            return
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     /**
@@ -217,6 +304,13 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
     var onAdSizeChanged: ((AdSize) -> Unit)? = null
 
     /**
+     * Google collapsible banner placement (`"bottom"` / `"top"`), or null for a normal banner. Only
+     * Google demand can expand; a Prebid or direct creative serves as a plain banner. Set before
+     * [loadAd]; [AudienzzAnchoredBannerView] sets it. The backend has no field for it of its own.
+     */
+    var collapsiblePlacement: String? = null
+
+    /**
      * The delivered size. [AdSize.FLUID] when a fluid ad served (ad config `gamConfig.includeFluid`):
      * its width/height are negative sentinels, so read this view's measured size instead.
      */
@@ -244,8 +338,11 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         }
     }
 
+    private fun createAdFromConfig(config: RemoteAdUnitConfig) = createAdFromConfig(config, continuesSlot = false)
+
+    /** [continuesSlot]: a rebuild after a clear, in the same slot (see [scheduleSlotReset]). */
     @Suppress("SpreadOperator")
-    private fun createAdFromConfig(config: RemoteAdUnitConfig) {
+    private fun createAdFromConfig(config: RemoteAdUnitConfig, continuesSlot: Boolean) {
         // M11: a second loadAd()/createAdFromConfig would otherwise orphan the previous ad unit and
         // ad view with their refresh loop still armed (a zombie loop loading a detached view, feeding
         // C1). Tear the predecessor down before building the replacement.
@@ -300,7 +397,10 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             }
 
             if (adaptiveConfig.type.equals("anchored", ignoreCase = true)) {
-                AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, widthDp)
+                // Large anchored, as on iOS: 50-150 dp, at most 20% of the screen height. It
+                // replaces the standard anchored size, which left the two platforms at
+                // different heights for the same ad config.
+                AdSize.getLargeAnchoredAdaptiveBannerAdSize(context, widthDp)
             } else if (adaptiveConfig.maxHeight != null) {
                 AdSize.getInlineAdaptiveBannerAdSize(
                     widthDp,
@@ -393,6 +493,8 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             requestContext = requestContext,
         )
         adViewHandler = handler
+        currentConfig = config
+        if (continuesSlot) handler.markContinuesSlot()
         handler.headerBiddingEnabled = headerBidding
         handler.resizeToPrebidCreative = config.config.resizeToPrebidCreative ?: true
         handler.creativeSizer.onResized = { size ->
@@ -406,11 +508,112 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         handler.load(
             withLazyLoading = !galleryMode && resolveLazyLoad(config),
             prefetchMarginDp = resolvePrefetchMarginDp(config),
+            gamRequestBuilder = gamRequestBuilder(),
         ) { request, resultCode ->
             Log.d(TAG, "Ad request prepared, resultCode=${resultCode ?: "unknown"}")
             adViewLocal.loadAd(request)
         }
         handler.enableSmartRefresh()
+        if (!continuesSlot) startSlotDistanceMonitor(config)
+    }
+
+    // ── Distance-driven slot behaviour (ad config clearDistanceDp / refreshOnReturn*) ──────────
+
+    /**
+     * Watches this view's distance to the visible area. This view, not the ad view, is measured:
+     * it survives a clear, while the ad view is replaced.
+     */
+    private fun startSlotDistanceMonitor(config: RemoteAdUnitConfig) {
+        stopSlotDistanceMonitor()
+        val settings = resolveSlotDistanceSettings(config) ?: return
+        val density = resources.displayMetrics.density
+        fun px(dp: Int?) = dp?.let { (it * density).toInt() }
+        slotDistanceSettings = settings
+        val zones = SlotDistanceZones(
+            returnDistancePx = px(settings.refreshOnReturnDistanceDp),
+            clearDistancePx = px(settings.clearDistanceDp),
+        )
+        slotZones = zones
+        Log.d(TAG, "slot distance monitor on for id=$adConfigId: $settings")
+        removeDistanceListener = addDistanceListener { distance ->
+            zones.onDistance(distance).forEach { onSlotDistanceEdge(it, distance) }
+        }
+    }
+
+    private fun stopSlotDistanceMonitor() {
+        removeDistanceListener?.invoke()
+        removeDistanceListener = null
+        slotZones = null
+        slotDistanceSettings = null
+        resetPending = false
+    }
+
+    private fun onSlotDistanceEdge(edge: SlotDistanceZones.Edge, distancePx: Int?) {
+        val settings = slotDistanceSettings ?: return
+        when (edge) {
+            SlotDistanceZones.Edge.EXCEEDED_CLEAR -> {
+                val handler = adViewHandler
+                if (handler == null || !handler.canClearForDistance) {
+                    // Nothing to clear yet (or the page owns the slot now): look again next frame.
+                    slotZones?.rearmClear()
+                    return
+                }
+                scheduleSlotReset(distancePx)
+            }
+            SlotDistanceZones.Edge.RETURNED -> {
+                val minSeconds = settings.refreshOnReturnMinSeconds ?: return
+                adViewHandler?.refreshOnReturn(
+                    minAgeMillis = minSeconds * 1000L,
+                    // Return distance 0 means "back in view": wait for a short, refresh-eligible
+                    // dwell so a slot only scrolled past does not spend a request.
+                    visibleDwellMillis = if (settings.refreshOnReturnDistanceDp == 0) RETURN_VISIBLE_DWELL_MS else 0L,
+                )
+            }
+            SlotDistanceZones.Edge.LEFT_RETURN -> adViewHandler?.cancelReturnRefresh()
+        }
+    }
+
+    /** Posted, not run inline: the edge arrives from a pre-draw pass, mid-traversal. */
+    private fun scheduleSlotReset(distancePx: Int?) {
+        if (resetPending) return
+        resetPending = true
+        post {
+            if (!resetPending) return@post
+            resetPending = false
+            val config = currentConfig ?: return@post
+            val handler = adViewHandler ?: return@post
+            if (!handler.canClearForDistance) {
+                slotZones?.rearmClear()
+                return@post
+            }
+            val density = resources.displayMetrics.density
+            Log.d(TAG, "clearing slot id=$adConfigId at ${distancePx}px from the visible area")
+            AudienzzDiagnostics.log(
+                "slot", "clear",
+                "slot" to adConfigId,
+                "distanceDp" to distancePx?.let { (it / density).toInt() },
+                "ageMs" to handler.creativeAgeMillis(),
+            )
+            height.takeIf { it > 0 }?.let { clearedPlaceholderHeightPx = it }
+            slotZones?.reset()
+            createAdFromConfig(config, continuesSlot = true)
+        }
+    }
+
+    /**
+     * The request builder the handler keeps for this banner's auctions. With [collapsiblePlacement]
+     * it carries Google's collapsible extras, with one `collapsible_request_id` per built banner
+     * (not per refresh): Google expands a collapsible banner only for the first request carrying a
+     * given id, so the SDK's refreshes stay collapsed.
+     */
+    private fun gamRequestBuilder(): AdManagerAdRequest.Builder {
+        val builder = AdManagerAdRequest.Builder()
+        val placement = collapsiblePlacement ?: return builder
+        val extras = Bundle().apply {
+            putString("collapsible", placement)
+            putString("collapsible_request_id", UUID.randomUUID().toString())
+        }
+        return builder.addNetworkExtrasBundle(AdMobAdapter::class.java, extras)
     }
 
     private fun createAdListener() = object : AdListener() {
@@ -419,6 +622,11 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             super.onAdLoaded()
             Log.d(TAG, "onAdLoaded")
             adView?.minimumHeight = 0
+            if (clearedPlaceholderHeightPx != null) {
+                clearedPlaceholderHeightPx = null
+                requestLayout()
+            }
+            slotZones?.onCreativeLoaded()
             adView?.let { AudienzzAdViewUtils.hideScrollBar(it) }
             externalAdListener?.onAdLoaded()
         }
@@ -487,7 +695,10 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
 
     companion object {
         private const val TAG = "AudienzzRemoteConfigBannerView"
-        private const val DEFAULT_PREFETCH_DISTANCE_DP = 200
+        private const val DEFAULT_PREFETCH_DISTANCE_DP = 0
+
+        /** Return distance 0: how long the slot must stay in view before it refreshes. */
+        internal const val RETURN_VISIBLE_DWELL_MS = 1_000L
 
         /**
          * Remote-config banners defer their auction until the slot approaches the viewport unless
