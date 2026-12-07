@@ -27,7 +27,34 @@ data class RemoteAdUnitConfig(
      */
     @SerialName("anchorConfig")
     private val anchorConfigJson: JsonElement? = null,
+    /**
+     * This slot's key-values (proposed backend contract): an object of key → string or array of
+     * strings. Held as raw JSON and read leniently (see [targeting]), so a malformed value cannot
+     * drop the whole ad config.
+     */
+    @SerialName("targeting")
+    private val targetingJson: JsonElement? = null,
 ) {
+    /**
+     * Key → values from `targeting`. A string is one value, an array of strings several; any
+     * other value (number, object, null, an array holding non-strings) is skipped, as is a
+     * `targeting` that is not an object.
+     */
+    val targeting: Map<String, Set<String>>
+        get() {
+            val obj = targetingJson as? JsonObject ?: return emptyMap()
+            return obj.mapNotNull { (key, value) ->
+                val values = when (value) {
+                    is JsonPrimitive -> listOfNotNull(value.takeIf { it.isString }?.content)
+                    is JsonArray -> value.mapNotNull { item ->
+                        (item as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    }
+                    else -> emptyList()
+                }
+                if (values.isEmpty()) null else key to values.toSet()
+            }.toMap()
+        }
+
     /** The decoded `anchorConfig`, or null when absent or not an object of the expected shape. */
     val anchorConfig: RemoteAnchorConfig?
         get() = (anchorConfigJson as? JsonObject)?.let {

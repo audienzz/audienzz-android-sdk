@@ -16,9 +16,13 @@ class AudienzzAdRequestContext {
 
     internal fun register() = ledger.reserve(this)
 
-    internal fun buildRequest(builder: AdManagerAdRequest.Builder, isInterstitial: Boolean = false): AdManagerAdRequest {
+    internal fun buildRequest(
+        builder: AdManagerAdRequest.Builder,
+        isInterstitial: Boolean = false,
+        slotTargeting: Map<String, Set<String>> = emptyMap(),
+    ): AdManagerAdRequest {
         val snapshot = ledger.nextRequest(this, isInterstitial)
-        val request = buildPublisherRequest(builder)
+        val request = buildPublisherRequest(builder, slotTargeting)
         request.customTargeting.remove("au_slot")
         snapshot.targeting.forEach { (key, value) -> request.customTargeting.putString(key, value) }
         return request
@@ -31,14 +35,19 @@ class AudienzzAdRequestContext {
 
         /**
          * One auction's request: the publisher's builder built into a request of its own, then the
-         * current global targeting and the SDK's identification over it — later layers win a name
-         * clash, and the publisher's other keys are kept. The builder is never modified, so a
-         * global key-value added or removed later reaches the next auction.
+         * current global targeting, the slot's own key-values ([slotTargeting]) and the SDK's
+         * identification over it — later layers win a name clash, and the publisher's other keys
+         * are kept. The builder is never modified, so a global key-value added or removed later
+         * reaches the next auction.
          */
-        internal fun buildPublisherRequest(builder: AdManagerAdRequest.Builder): AdManagerAdRequest {
+        internal fun buildPublisherRequest(
+            builder: AdManagerAdRequest.Builder,
+            slotTargeting: Map<String, Set<String>> = emptyMap(),
+        ): AdManagerAdRequest {
             val request = builder.build()
             GamTargetingSnapshot.detach(request)
-            AudienzzTargetingParams.CUSTOM_TARGETING_MANAGER.applyToGamRequest(request)
+            AudienzzTargetingParams.CUSTOM_TARGETING_MANAGER
+                .applyToGamRequest(request, slotTargeting)
             return request
         }
 

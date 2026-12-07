@@ -757,6 +757,20 @@ This object is used to set targeting parameters for ad requests.
 | `getGlobalOrtbConfig`               |                                                  | Gets the global ORTB configuration.            |
 | `setGlobalOrtbConfig`               | `ortbConfig: String`                             | Sets the global ORTB configuration.            |
 
+**Per-slot key-values** — on `AudienzzAdUnit` (every ad type), `AudienzzRemoteBannerView` and
+`AudienzzRemoteConfigInterstitial`, for one ad only (GAM custom targeting + Prebid
+`app.content.keywords`). See [Per-slot key-values](docs/ad-request-targeting.md#per-slot-key-values).
+
+| Name                  | Parameters                                     | Description                                                        |
+|-----------------------|------------------------------------------------|--------------------------------------------------------------------|
+| `addSlotTargeting`    | `key: String, value: String`                   | Sets one value for a key on this ad.                               |
+| `addSlotTargeting`    | `key: String, values: Set<String>`             | Sets several values for a key on this ad.                          |
+| `updateSlotTargeting` | `key: String, values: Set<String>`             | Replaces the values of a key.                                      |
+| `setSlotTargeting`    | `targeting: Map<String, Collection<String>>`   | Replaces all of the app's slot keys; empty map clears them.        |
+| `removeSlotTargeting` | `key: String`                                  | Removes a key the app set (ad-config keys stay).                   |
+| `clearSlotTargeting`  |                                                | Removes every key the app set (ad-config keys stay).               |
+| `getSlotTargeting`    |                                                | Key-values the next auction sends: ad config, then the app's.      |
+
 Examples
 ========
 
