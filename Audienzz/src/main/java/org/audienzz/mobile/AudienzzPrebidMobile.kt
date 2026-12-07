@@ -17,6 +17,7 @@ import org.audienzz.mobile.api.config.AndroidOrtbConfig
 import org.audienzz.mobile.api.config.GamConfig
 import org.audienzz.mobile.api.config.OrtbConfig
 import org.audienzz.mobile.api.config.RemoteAdUnitConfig
+import org.audienzz.mobile.api.config.parseRemoteAdUnitConfigs
 import org.audienzz.mobile.api.data.AudienzzInitializationStatus
 import org.audienzz.mobile.api.exceptions.AudienzzAdException
 import org.audienzz.mobile.api.rendering.AudienzzPrebidMobileInterstitialControllerInterface
@@ -104,6 +105,23 @@ object AudienzzPrebidMobile {
      * `false` (legacy smart refresh). Reads the backend value cached at init, so it is `false`
      * until remote config loads unless a local override is set.
      */
+    /**
+     * Adds ad configs that were fetched outside the SDK, for bridges that fetch the publisher's
+     * configs themselves (the Flutter plugin does, in Dart) and then use a view that reads them from
+     * the SDK, such as [AudienzzAnchoredBannerView]. [json] is the backend's ad config JSON: one
+     * object or an array. A config replaces the one with the same id; they are kept in memory only.
+     * Call after initializing the SDK.
+     *
+     * @return how many configs were added (0 when [json] holds none, or the SDK is not initialized)
+     */
+    @JvmStatic
+    fun registerAdConfigs(json: String): Int {
+        val manager = MainComponent.remoteConfigManager ?: return 0
+        val configs = parseRemoteAdUnitConfigs(json)
+        manager.registerAdUnitConfigs(configs)
+        return configs.size
+    }
+
     @JvmStatic
     fun isSmartRefreshV2Enabled(): Boolean =
         smartRefreshV2Override ?: backendSmartRefreshV2 ?: false

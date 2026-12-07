@@ -37,6 +37,34 @@ adheres to [Semantic Versioning](https://semver.org/).
   mediation-excluded list (the list htag uses, refreshed every 30 minutes) now adds `au_mediationExcl=1` to
   the GAM request, for a sponsorship line item to serve. Banners through `AudienzzAdViewHandler`. Needs the `au_mediationExcl` key and the line
   item in GAM; until then the key has no effect. See `docs/ad-request-targeting.md`.
+- **Anchor ads: `AudienzzAnchoredBannerView`.** A remote-config banner docked to the bottom (or top)
+  edge of a screen, the Android counterpart of iOS `AUAnchoredBannerView`. `attach(activity)` (or
+  `attach(host, content)`) adds it to the host `FrameLayout` and grows the content's bottom (top)
+  margin by the banner height, so the content is not covered; `detach()` gives the space back
+  (`onInsetChanged` reports it for hosts that make room themselves, e.g. Compose). It sits above
+  the navigation bar in edge-to-edge apps with its background running behind it, keeps the ad
+  inside the display cutout's safe area, reloads for a new width, and shows nothing until the ad
+  config is known. Optional tab outside the ad (48 dp touch target): `ControlStyle.COLLAPSE`
+  (refresh paused while collapsed) or `ControlStyle.CLOSE` (away for this ad config for the rest
+  of the app session). If the first request of an attach comes back empty, the bar and margin go
+  away and touches pass through until a refresh fills it. Colors via `appearance` (light/dark,
+  following the host's night mode). Banners are page-scoped, so attach it per screen after that
+  screen's `pageImpression`.
+- **`adaptiveBannerConfig.type = ANCHORED` requests Google's large anchored size**
+  (`getLargeAnchoredAdaptiveBannerAdSize`, 50-150 dp) instead of the standard anchored size, the
+  same as iOS, so one ad config has the same height on both platforms. As before it is sent
+  together with `gamConfig.adSizes` unless `includeReservationSizes` is `false`.
+- **Collapsible banners:** `AudienzzRemoteBannerView.collapsiblePlacement` (`"bottom"` / `"top"`)
+  adds Google's `collapsible` extras, with one `collapsible_request_id` per built banner so
+  refreshes stay collapsed. Google demand only; with it on, the anchor's own collapse tab is not
+  shown.
+- `RemoteAdUnitConfig.anchorConfig` (`position`, `control`, `collapsible`,
+  `colors.{background,hairline,tab,icon}.{light,dark}`) is read leniently and applied by
+  `AudienzzAnchoredBannerView`; values the app sets win. The backend does not send it yet.
+- `AudienzzPrebidMobile.registerAdConfigs(json)` adds ad configs fetched outside the SDK (one
+  object or an array of the backend JSON; same id replaces, kept in memory and read before the
+  cache). For bridges that fetch the configs themselves, such as the Flutter plugin, so
+  `AudienzzAnchoredBannerView` can read them.
 
 ## 0.3.7
 
