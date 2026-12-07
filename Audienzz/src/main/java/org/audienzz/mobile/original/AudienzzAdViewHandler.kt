@@ -1362,7 +1362,7 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         renderAuctionId = currentAuctionId
         watchGoogleLoad(load)
         setEventsListenerToAdView()
-        // A zero-price own campaign (publisher self-booking) gets au_own=1 so GAM can serve it
+        // A zero-price own campaign (publisher self-booking) gets au_mediationExcl=1 so GAM can serve it
         // above AdX; every other request has the key cleared. See OwnCampaigns.
         OwnCampaigns.apply(
             request,

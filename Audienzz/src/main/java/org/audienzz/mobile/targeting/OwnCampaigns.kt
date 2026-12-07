@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal object OwnCampaigns {
     /** GAM key set on the request when the winning bid is an own campaign. */
-    const val KEY = "au_own"
+    const val KEY = "au_mediationExcl"
     const val VALUE = "1"
 
     const val LIST_URL = "https://api.adnz.co/api/ws-appnexus-proxy/creatives/mediation-excluded"

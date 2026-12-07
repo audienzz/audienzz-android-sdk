@@ -12,7 +12,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * `au_own=1` is a contract with ad-ops: a GAM sponsorship line item targets it to serve zero-price
+ * `au_mediationExcl=1` is a contract with ad-ops: a GAM sponsorship line item targets it to serve zero-price
  * own campaigns (publisher self-bookings) above AdX. Getting it wrong either hides those campaigns
  * (today's bug) or lets any zero bid beat AdX.
  */
@@ -50,7 +50,7 @@ class OwnCampaignsTest {
     fun `zero-price Xandr win of a listed creative is tagged`() {
         val request = request("hb_pb" to "0.00", "hb_bidder" to "appnexus")
         OwnCampaigns.apply(request, "appnexus", "0.00", own)
-        assertEquals("1", request.customTargeting.getString("au_own"))
+        assertEquals("1", request.customTargeting.getString("au_mediationExcl"))
         // Prebid's own keys are untouched.
         assertEquals("0.00", request.customTargeting.getString("hb_pb"))
     }
@@ -67,9 +67,9 @@ class OwnCampaignsTest {
 
     @Test
     fun `a stale or publisher-set key is cleared`() {
-        val request = request("au_own" to "1")
+        val request = request("au_mediationExcl" to "1")
         OwnCampaigns.apply(request, "appnexus", "3.50", own)
-        assertNull(request.customTargeting.getString("au_own"))
+        assertNull(request.customTargeting.getString("au_mediationExcl"))
     }
 
     @Test
