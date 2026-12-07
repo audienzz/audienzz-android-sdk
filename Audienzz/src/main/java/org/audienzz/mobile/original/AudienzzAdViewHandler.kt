@@ -1,5 +1,6 @@
 package org.audienzz.mobile.original
 
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewTreeObserver
@@ -45,6 +46,7 @@ import org.audienzz.mobile.util.isRefreshEligible
 import org.audienzz.mobile.util.isVisibleForSmartRefresh
 import org.audienzz.mobile.util.noBidResultCode
 import org.audienzz.mobile.util.prebidKeyword
+import org.audienzz.mobile.targeting.OwnCampaigns
 import org.audienzz.mobile.util.sizesJson
 import org.audienzz.mobile.util.unwrapActivity
 import java.util.UUID
@@ -433,7 +435,9 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         // A superseded initial delivery never completed. Keep its replacement initial, even
         // when Prebid had already answered and Google was still loading. Completed deliveries
         // (including no-fill/failure) keep the existing refresh/retry classification.
-        if (lastRefreshTime == 0L) isFirstDemandFetch = true
+        // A continued slot ([markContinuesSlot]) reports its first auction as a refresh even when
+        // that auction is retired before it completes.
+        if (lastRefreshTime == 0L) isFirstDemandFetch = !continuesSlot
         // Retires the outstanding Prebid loader and any scheduled work, WITHOUT recording a block
         // reason. It used to route through pauseSmartRefresh(), which now means "not visible" — so
         // a page transition left the banner permanently blocked on a visibility reason that nothing
@@ -586,6 +590,131 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         // rather than allowed to issue a second one for the same transition.
         refreshController.invalidatePending()
         fetchDemand(RefreshRequestReason.PAGE_IMPRESSION)
+    }
+
+    // ── Slot clear / refresh on return (ad config clearDistanceDp, refreshOnReturnMinSeconds) ──
+
+    /** Set by [markContinuesSlot]: this handler replaces a cleared one in the same slot. */
+    private var continuesSlot = false
+
+    /** When Google last delivered a creative ([SystemClock.elapsedRealtime]); 0 before the first. */
+    private var creativeLoadedAtElapsed = 0L
+
+    /** A refresh on return waiting out its visibility dwell. */
+    private var pendingReturnRefresh: Runnable? = null
+
+    /**
+     * Return distance 0: the slot is back in the viewport and its refresh waits for it to be
+     * refresh-eligible for [returnDwellMillis]. The minimum creative age it was armed with; null
+     * when nothing is armed. Stays armed through a dwell that ends ineligible — a slot coming back
+     * from above shows its top edge last — until [cancelReturnRefresh] (the slot left again).
+     */
+    private var armedReturnMinAgeMillis: Long? = null
+    private var returnDwellMillis = 0L
+
+    /** The smart-refresh gate in use ([enableSmartRefresh]); the return dwell uses the same one. */
+    private var smartRefreshUsesV2 = true
+    private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    /**
+     * This handler continues a slot whose previous handler was cleared ([AudienzzRemoteBannerView]
+     * `clearDistanceDp`): its first auction is reported as a refresh of the slot (`is_refresh`,
+     * `slot_reload=1`), not as a new placement. `au_slot` and `hb_refresh_count` already continue
+     * through the shared request context. Call before [load].
+     */
+    internal fun markContinuesSlot() {
+        continuesSlot = true
+        isFirstDemandFetch = false
+        slotReloadCount = maxOf(slotReloadCount, 1)
+    }
+
+    /**
+     * Whether there is anything to clear: an auction started or completed, and the slot is not
+     * in a state that owns its creative for a reason other than distance (a released or leaving
+     * page, or a gallery slot kept across pages).
+     */
+    internal val canClearForDistance: Boolean
+        get() = (lastRefreshTime != 0L || refreshController.hasRequestInFlight || googleLoad != null) &&
+            screenActive && !holdPending && !keepsAdAcrossPages && !refreshController.isDestroyed
+
+    /** Age of the displayed creative in ms, or null when Google never delivered one. */
+    internal fun creativeAgeMillis(): Long? =
+        creativeLoadedAtElapsed.takeIf { showsCreative && it > 0L }
+            ?.let { SystemClock.elapsedRealtime() - it }
+
+    /**
+     * The slot came back within its return distance (ad config `refreshOnReturnMinSeconds`).
+     * Refreshes now — or, with [visibleDwellMillis] > 0 (return distance 0), once the slot has
+     * stayed in view that long and is refresh-eligible — if it shows a creative at least
+     * [minAgeMillis] old. Superseded by the next call and cancelled by [cancelReturnRefresh].
+     */
+    internal fun refreshOnReturn(minAgeMillis: Long, visibleDwellMillis: Long) {
+        cancelReturnRefresh()
+        if (visibleDwellMillis <= 0L) {
+            tryReturnRefresh(minAgeMillis)
+            return
+        }
+        armedReturnMinAgeMillis = minAgeMillis
+        returnDwellMillis = visibleDwellMillis
+        if (isEligibleForReturnDwell()) startReturnDwell()
+    }
+
+    /** The slot left its return distance again: an armed or running return refresh is dropped. */
+    internal fun cancelReturnRefresh() {
+        armedReturnMinAgeMillis = null
+        stopReturnDwell()
+    }
+
+    private fun isEligibleForReturnDwell(): Boolean =
+        if (smartRefreshUsesV2) adView.isRefreshEligible() else adView.isVisibleForSmartRefresh()
+
+    /** The armed slot became refresh-eligible: refresh once it has stayed so for the dwell. */
+    private fun startReturnDwell() {
+        if (armedReturnMinAgeMillis == null || pendingReturnRefresh != null) return
+        val dwell = Runnable {
+            pendingReturnRefresh = null
+            val minAge = armedReturnMinAgeMillis ?: return@Runnable
+            if (!isEligibleForReturnDwell()) return@Runnable // still armed: the next eligible edge restarts it
+            armedReturnMinAgeMillis = null
+            tryReturnRefresh(minAge)
+        }
+        pendingReturnRefresh = dwell
+        mainHandler.postDelayed(dwell, returnDwellMillis)
+    }
+
+    private fun stopReturnDwell() {
+        pendingReturnRefresh?.let { mainHandler.removeCallbacks(it) }
+        pendingReturnRefresh = null
+    }
+
+    private fun tryReturnRefresh(minAgeMillis: Long) {
+        val age = creativeAgeMillis()
+        val skip = when {
+            storedCallback == null || refreshController.isDestroyed -> "not-loaded"
+            age == null -> "no-creative"
+            !screenActive -> "page-inactive"
+            holdPending -> "hold"
+            googleLoad != null || refreshController.hasRequestInFlight -> "inflight"
+            age < minAgeMillis -> "young"
+            // Checked before retiring anything: a refused auction must not cost the slot its
+            // periodic refresh clock.
+            !canStartAuction(RefreshRequestReason.RETURN_REFRESH) -> "blocked"
+            else -> null
+        }
+        if (skip != null) {
+            logReturnSkip(skip, age)
+            return
+        }
+        Log.d(TAG, "refreshOnReturn() adUnitId=${adView.adUnitId} — creative ${age}ms old, refreshing")
+        AudienzzDiagnostics.log("slot", "returnRefresh", "slot" to diagnosticLabel(), "ageMs" to age)
+        auctionGeneration++
+        retireCurrentAuction()
+        fetchDemand(RefreshRequestReason.RETURN_REFRESH)
+    }
+
+    private fun logReturnSkip(reason: String, age: Long?) {
+        Log.d(TAG, "refreshOnReturn() adUnitId=${adView.adUnitId} — skipped ($reason)")
+        AudienzzDiagnostics.log("slot", "returnSkip", "slot" to diagnosticLabel(), "reason" to reason, "ageMs" to age)
     }
 
     /**
@@ -844,6 +973,7 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
             return
         }
         val useV2 = AudienzzPrebidMobile.isSmartRefreshV2Enabled()
+        smartRefreshUsesV2 = useV2
         Log.d(
             TAG,
             "enableSmartRefresh() adUnitId=${adView.adUnitId} — viewport tracking enabled (v2=$useV2), " +
@@ -857,9 +987,11 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
             useDirectionalGate = useV2,
             onBecameVisible = {
                 clearViewportBlock()
+                startReturnDwell()
             },
             onBecameHidden = {
                 refreshController.block(RefreshBlockReason.NOT_VISIBLE)
+                stopReturnDwell()
             },
         )
 
@@ -989,6 +1121,7 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
      */
     fun destroy() {
         Log.d(TAG, "destroy() adUnitId=${adView.adUnitId}")
+        cancelReturnRefresh()
         stopPlacementVisibility()
         disableSmartRefresh()
         cancelGoogleLoadTimeout()
@@ -1043,8 +1176,10 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         }
         // A first load may prefetch before attachment / refresh visibility. Publisher, page and
         // foreground blocks still apply. Later requests must satisfy all eligibility conditions.
+        val viewportExempt = reason == RefreshRequestReason.FIRST_LOAD ||
+            reason == RefreshRequestReason.RETURN_REFRESH
         return refreshController.blockReasons.none {
-            reason != RefreshRequestReason.FIRST_LOAD ||
+            !viewportExempt ||
                 (
                     it != RefreshBlockReason.DETACHED &&
                         it != RefreshBlockReason.NOT_VISIBLE &&
@@ -1361,6 +1496,14 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         renderAuctionId = currentAuctionId
         watchGoogleLoad(load)
         setEventsListenerToAdView()
+        // A zero-price own campaign (publisher self-booking) gets au_mediationExcl=1 so GAM can serve it
+        // above AdX; every other request has the key cleared. See OwnCampaigns.
+        OwnCampaigns.apply(
+            request,
+            bidder = prebidWinningBidder,
+            priceBucket = prebidWinningBidder?.let { request.prebidKeyword(HB_PB_KEY) },
+            creativeId = lastWinningBid?.creativeId,
+        )
         // Only a real Prebid win can render a Prebid creative; prebidWinningBidder is set for one.
         creativeSizer.beginLoad(prebidWinningBidder?.let { request.prebidKeyword(HB_SIZE_KEY) })
         callback.invoke(request, resultCode)
@@ -1425,6 +1568,7 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
                 // moment its economics become the ones render events describe.
                 commitDisplayedCreative()
                 showsCreative = true
+                creativeLoadedAtElapsed = SystemClock.elapsedRealtime()
                 restoreFromBlankIfNeeded()
                 startPlacementVisibility()
                 // Before the publisher's callback, so a size it reads there is the one shown.

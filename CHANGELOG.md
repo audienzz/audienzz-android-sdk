@@ -5,6 +5,38 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- **Lazy loading honours the prefetch distance again.** The prefetch check cut the margin down to
+  the bounds of every view around the ad, so a wrapper the size of the slot (the SDK's own banner
+  views, the React Native host view, a list cell) reduced it to zero: banners only started loading
+  once they were on screen, whatever the ad config's `prefetchDistanceDp` said. The check now
+  measures the distance between the slot and the scroll viewport (or the window) instead. Scroll
+  containers that do not clip their children, like React Native's ScrollView, count as the
+  viewport. Expect lazy-loaded banners to request earlier than before, by up to
+  `prefetchDistanceDp`.
+- **Slot clearing (ad config `clearDistanceDp`).** A remote-config banner farther than this from the
+  visible area has its ad destroyed (its OMID session ends) and keeps its height; when it comes back
+  within the prefetch distance it runs a new auction in the same slot, reported as a refresh
+  (`is_refresh=true`, `slot_reload=1`, same `au_slot`, `hb_refresh_count` +1). Publishers keep the
+  ad view mounted instead of unmounting it off screen. Needs lazy loading and must exceed both the
+  prefetch and the return distance, otherwise it is ignored (`AUDZ slot config-invalid`). Off when
+  absent or `null`.
+- **Refresh on return (ad config `refreshOnReturnMinSeconds`, `refreshOnReturnDistanceDp`).** A
+  slot that still shows its ad refreshes when it comes back within `refreshOnReturnDistanceDp`
+  (default: the prefetch distance) and its ad is at least `refreshOnReturnMinSeconds` old. The first
+  approach after a creative loads is not a return. With a return distance of 0 the slot must stay
+  in view and refresh-eligible for 1 s first. Off when absent or `null`.
+- **Distances apply on both axes**, so a slot in a horizontal carousel is measured along the
+  carousel. Gallery slots never use these settings.
+- **Behaviour change: `prefetchDistanceDp: null` now means no prefetch** (load when the slot enters
+  the viewport); it used to mean a hidden 200 dp. Configs relying on the old default must set 200
+  explicitly before this version reaches publishers.
+- Diagnostics: `AUDZ slot clear`, `AUDZ slot returnRefresh`, `AUDZ slot returnSkip reason=…`.
+- **Own campaigns can win in GAM (`au_mediationExcl=1`).** Publisher self-bookings and other own campaigns
+  (Xandr priority >= 17 or roadblock) win Xandr at a price of zero, so they reached GAM as
+  `hb_pb=0.00` and lost to AdX. A zero-price Xandr win whose creative is on the
+  mediation-excluded list (the list htag uses, refreshed every 30 minutes) now adds `au_mediationExcl=1` to
+  the GAM request, for a sponsorship line item to serve. Banners through `AudienzzAdViewHandler`. Needs the `au_mediationExcl` key and the line
+  item in GAM; until then the key has no effect. See `docs/ad-request-targeting.md`.
 - **Anchor ads: `AudienzzAnchoredBannerView`.** A remote-config banner docked to the bottom (or top)
   edge of a screen, the Android counterpart of iOS `AUAnchoredBannerView`. `attach(activity)` (or
   `attach(host, content)`) adds it to the host `FrameLayout` and grows the content's bottom (top)
