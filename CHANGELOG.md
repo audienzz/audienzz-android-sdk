@@ -25,6 +25,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   (default: the prefetch distance) and its ad is at least `refreshOnReturnMinSeconds` old. The first
   approach after a creative loads is not a return. With a return distance of 0 the slot must stay
   in view and refresh-eligible for 1 s first. Off when absent or `null`.
+- **Public slot hooks for view layers that measure distance themselves** (the Flutter plugin):
+  `AudienzzAdViewHandler.markContinuesSlot()` (before `load`, on a handler that replaces a cleared
+  one in the same request context), `refreshOnReturn(minAgeMillis, visibleDwellMillis = 0)` and
+  `cancelReturnRefresh()`. They were internal to `AudienzzRemoteBannerView`; no behaviour change.
 - **Distances apply on both axes**, so a slot in a horizontal carousel is measured along the
   carousel. Gallery slots never use these settings.
 - **Behaviour change: `prefetchDistanceDp: null` now means no prefetch** (load when the slot enters
