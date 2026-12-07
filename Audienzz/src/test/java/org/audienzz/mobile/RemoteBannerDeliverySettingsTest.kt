@@ -26,13 +26,23 @@ class RemoteBannerDeliverySettingsTest {
     private var loadedLazy: Boolean? = null
     private var loadedMargin: Int? = null
 
-    private fun config(lazyLoad: Boolean? = null, prefetchDp: Int? = null, refreshSeconds: Int? = null) = RemoteAdUnitConfig(
+    private fun config(
+        lazyLoad: Boolean? = null,
+        prefetchDp: Int? = null,
+        refreshSeconds: Int? = null,
+        clearDp: Int? = null,
+        returnMinSeconds: Int? = null,
+        returnDp: Int? = null,
+    ) = RemoteAdUnitConfig(
         1,
         RemoteConfig(
             adType = "banner",
             refreshTimeSeconds = refreshSeconds,
             prefetchDistanceDp = prefetchDp,
             lazyLoad = lazyLoad,
+            clearDistanceDpJson = clearDp?.let { kotlinx.serialization.json.JsonPrimitive(it) },
+            refreshOnReturnMinSecondsJson = returnMinSeconds?.let { kotlinx.serialization.json.JsonPrimitive(it) },
+            refreshOnReturnDistanceDpJson = returnDp?.let { kotlinx.serialization.json.JsonPrimitive(it) },
         ),
         RemoteGamConfig("/1234/unit", listOf("320x50")),
         RemotePrebidConfig("placement", listOf("320x50")),
@@ -86,7 +96,7 @@ class RemoteBannerDeliverySettingsTest {
             "remote-config banners wait for the viewport unless something asks otherwise",
             v.resolveLazyLoad(config()),
         )
-        assertEquals(200, v.resolvePrefetchMarginDp(config()))
+        assertEquals("null prefetchDistanceDp means no prefetch", 0, v.resolvePrefetchMarginDp(config()))
     }
 
     @Test fun `the ad config overrides the sdk defaults`() {
@@ -104,7 +114,7 @@ class RemoteBannerDeliverySettingsTest {
         view().loadAd()
         pump()
         assertEquals(true, loadedLazy)
-        assertEquals(200, loadedMargin)
+        assertEquals(0, loadedMargin)
     }
 
     @Test fun `an explicitly eager placement reaches the handler eagerly`() {
@@ -151,4 +161,69 @@ class RemoteBannerDeliverySettingsTest {
         assertEquals(true, decoded.config.lazyLoad)
         assertEquals(600, decoded.config.prefetchDistanceDp)
     }
+
+    // region Slot clear / refresh on return
+
+    @Test fun `nothing configured means no distance-driven behaviour`() {
+        assertNull(view().resolveSlotDistanceSettings(config(prefetchDp = 700)))
+    }
+
+    @Test fun `the full Le Temps style config resolves as configured`() {
+        val settings = view().resolveSlotDistanceSettings(
+            config(prefetchDp = 700, clearDp = 2000, returnMinSeconds = 10, returnDp = 0),
+        )
+        assertEquals(AudienzzRemoteBannerView.SlotDistanceSettings(2000, 10, 0), settings)
+    }
+
+    @Test fun `the return distance defaults to the effective prefetch distance`() {
+        val v = view()
+        assertEquals(700, v.resolveSlotDistanceSettings(config(prefetchDp = 700, returnMinSeconds = 5))?.refreshOnReturnDistanceDp)
+        assertEquals(0, v.resolveSlotDistanceSettings(config(returnMinSeconds = 5))?.refreshOnReturnDistanceDp)
+        assertNull(
+            "no return distance without refreshOnReturnMinSeconds",
+            v.resolveSlotDistanceSettings(config(prefetchDp = 200, clearDp = 1000, returnDp = 50))?.refreshOnReturnDistanceDp,
+        )
+    }
+
+    @Test fun `an invalid clear distance is ignored`() {
+        val v = view()
+        assertNull("not beyond the prefetch distance", v.resolveSlotDistanceSettings(config(prefetchDp = 700, clearDp = 700)))
+        assertEquals(
+            "not beyond the return distance, refresh on return still applies",
+            AudienzzRemoteBannerView.SlotDistanceSettings(null, 10, 900),
+            v.resolveSlotDistanceSettings(config(prefetchDp = 200, clearDp = 800, returnMinSeconds = 10, returnDp = 900)),
+        )
+        assertNull("needs lazy loading", v.resolveSlotDistanceSettings(config(lazyLoad = false, clearDp = 2000)))
+        assertEquals(
+            "refresh on return works without lazy loading",
+            10,
+            v.resolveSlotDistanceSettings(config(lazyLoad = false, returnMinSeconds = 10))?.refreshOnReturnMinSeconds,
+        )
+    }
+
+    @Test fun `gallery slots never use distance-driven behaviour`() {
+        val v = view().apply { galleryMode = true }
+        assertNull(v.resolveSlotDistanceSettings(config(prefetchDp = 200, clearDp = 2000, returnMinSeconds = 10)))
+    }
+
+    @Test fun `the new fields decode leniently`() {
+        fun decode(fields: String) = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(
+            RemoteAdUnitConfig.serializer(),
+            """{"id":1,"config":{"adType":"banner"$fields},
+               "gamConfig":{"adUnitPath":"/1234/unit","adSizes":["320x50"]},
+               "prebidConfig":{"placementId":"placement","adSizes":["320x50"]}}""",
+        ).config
+        val ok = decode(""","clearDistanceDp":2000,"refreshOnReturnMinSeconds":10,"refreshOnReturnDistanceDp":0""")
+        assertEquals(2000, ok.clearDistanceDp)
+        assertEquals(10, ok.refreshOnReturnMinSeconds)
+        assertEquals(0, ok.refreshOnReturnDistanceDp)
+        val off = decode(""","clearDistanceDp":null,"refreshOnReturnMinSeconds":"10","refreshOnReturnDistanceDp":-1""")
+        assertNull(off.clearDistanceDp)
+        assertNull(off.refreshOnReturnMinSeconds)
+        assertNull(off.refreshOnReturnDistanceDp)
+        assertNull(decode("").clearDistanceDp)
+        assertEquals("a fractional value is not a distance", null, decode(""","clearDistanceDp":2000.5""").clearDistanceDp)
+    }
+
+    // endregion
 }
