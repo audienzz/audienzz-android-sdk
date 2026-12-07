@@ -31,6 +31,12 @@ adheres to [Semantic Versioning](https://semver.org/).
   the viewport); it used to mean a hidden 200 dp. Configs relying on the old default must set 200
   explicitly before this version reaches publishers.
 - Diagnostics: `AUDZ slot clear`, `AUDZ slot returnRefresh`, `AUDZ slot returnSkip reason=…`.
+- **Own campaigns can win in GAM (`au_mediationExcl=1`).** Publisher self-bookings and other own campaigns
+  (Xandr priority >= 17 or roadblock) win Xandr at a price of zero, so they reached GAM as
+  `hb_pb=0.00` and lost to AdX. A zero-price Xandr win whose creative is on the
+  mediation-excluded list (the list htag uses, refreshed every 30 minutes) now adds `au_mediationExcl=1` to
+  the GAM request, for a sponsorship line item to serve. Banners through `AudienzzAdViewHandler`. Needs the `au_mediationExcl` key and the line
+  item in GAM; until then the key has no effect. See `docs/ad-request-targeting.md`.
 
 ## 0.3.7
 
