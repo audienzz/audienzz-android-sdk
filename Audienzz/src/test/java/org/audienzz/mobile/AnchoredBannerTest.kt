@@ -317,6 +317,23 @@ class AnchoredBannerTest {
         assertTrue(contentMargin > 0)
     }
 
+    @Test fun `slot targeting set before attach reaches the banner`() {
+        val a = attached { it.setSlotTargeting(mapOf("position" to listOf("anchor_bottom"))) }
+        assertEquals(setOf("anchor_bottom"), a.banner!!.getSlotTargeting()["position"])
+    }
+
+    @Test fun `slot targeting set while attached updates the banner and survives a new attach`() {
+        val a = attached()
+        a.setSlotTargeting(mapOf("position" to listOf("anchor_top")))
+        assertEquals(setOf("anchor_top"), a.banner!!.getSlotTargeting()["position"])
+        a.detach()
+        a.attach(activity)
+        idle()
+        assertEquals(setOf("anchor_top"), a.banner!!.getSlotTargeting()["position"])
+        a.setSlotTargeting(emptyMap())
+        assertNull(a.banner!!.getSlotTargeting()["position"])
+    }
+
     @Test fun `ad listener is forwarded`() {
         val events = mutableListOf<String>()
         val a = attached {

@@ -77,6 +77,9 @@ adheres to [Semantic Versioning](https://semver.org/).
   `app.content.keywords` combined with the global key-values so the slot does not drop them.
   Remote-config ads also read a top-level `targeting` object from the ad config (string or list of
   strings per key); the app's keys win. See `docs/ad-request-targeting.md`.
+- **`AudienzzAnchoredBannerView.setSlotTargeting(map)`.** Per-slot key-values for an anchor, kept
+  across attaches and handed to every banner the anchor loads (the banner is created per load, so
+  setting them on `banner` did not last). For the React Native and Flutter anchor widgets.
 
 ## 0.3.7
 

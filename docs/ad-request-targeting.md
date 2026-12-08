@@ -119,6 +119,10 @@ keys at once (an empty map clears them), for declarative callers such as the Rea
 Flutter bridges. Changes apply from the ad's next auction. A remote-config banner or interstitial
 accepts them before its ad config has arrived and hands them to the ad it builds.
 
+An `AudienzzAnchoredBannerView` creates a new banner for every load, so set them on the anchor
+(`anchor.setSlotTargeting(map)`), not on `anchor.banner`: the anchor keeps them across attaches and
+hands them to each banner.
+
 **From the ad config.** A remote-config ad also takes key-values from a top-level `targeting` object
 in its ad config (next to `config`, `gamConfig` and `prebidConfig`), each value a string or a list
 of strings:

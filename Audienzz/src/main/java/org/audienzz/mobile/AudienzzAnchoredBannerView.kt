@@ -178,6 +178,18 @@ class AudienzzAnchoredBannerView(
         banner?.setScreen(screenKey)
     }
 
+    private var slotTargeting: Map<String, Collection<String>> = emptyMap()
+
+    /**
+     * Same as [AudienzzRemoteBannerView.setSlotTargeting]: per-slot key-values for GAM and Prebid,
+     * next to the ad config's own `targeting`. Kept across attaches and handed to every banner the
+     * anchor loads; on a banner already showing it applies from the next auction.
+     */
+    fun setSlotTargeting(targeting: Map<String, Collection<String>>) {
+        slotTargeting = targeting.toMap()
+        banner?.setSlotTargeting(slotTargeting)
+    }
+
     // Test seams.
     internal var configProvider: suspend (String) -> RemoteAdUnitConfig? = { id ->
         MainComponent.remoteConfigManager?.getAdUnitConfig(id)
@@ -443,6 +455,7 @@ class AudienzzAnchoredBannerView(
         b.setAdListener(bannerListener)
         b.onAdSizeChanged = { size -> onAdSizeChanged?.invoke(size) }
         screenKey?.let { b.setScreen(it) }
+        b.setSlotTargeting(slotTargeting)
         banner = b
         adContainer.removeAllViews()
         adContainer.addView(b)
