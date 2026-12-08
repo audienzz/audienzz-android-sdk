@@ -621,8 +621,11 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
      * `clearDistanceDp`): its first auction is reported as a refresh of the slot (`is_refresh`,
      * `slot_reload=1`), not as a new placement. `au_slot` and `hb_refresh_count` already continue
      * through the shared request context. Call before [load].
+     *
+     * Public for view layers that clear slots themselves (the Flutter plugin): give the new
+     * handler the previous one's [AudienzzAdRequestContext] as well.
      */
-    internal fun markContinuesSlot() {
+    fun markContinuesSlot() {
         continuesSlot = true
         isFirstDemandFetch = false
         slotReloadCount = maxOf(slotReloadCount, 1)
@@ -647,8 +650,13 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
      * Refreshes now — or, with [visibleDwellMillis] > 0 (return distance 0), once the slot has
      * stayed in view that long and is refresh-eligible — if it shows a creative at least
      * [minAgeMillis] old. Superseded by the next call and cancelled by [cancelReturnRefresh].
+     *
+     * Public for view layers that measure the slot's distance themselves (the Flutter plugin).
+     * With the default [visibleDwellMillis] of 0 the caller has decided the slot is back: the
+     * refresh may start off screen, as with a return distance above 0. Nothing starts for a slot
+     * without a creative, on an inactive page, during a hold or while a request is in flight.
      */
-    internal fun refreshOnReturn(minAgeMillis: Long, visibleDwellMillis: Long) {
+    fun refreshOnReturn(minAgeMillis: Long, visibleDwellMillis: Long = 0L) {
         cancelReturnRefresh()
         if (visibleDwellMillis <= 0L) {
             tryReturnRefresh(minAgeMillis)
@@ -660,7 +668,7 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
     }
 
     /** The slot left its return distance again: an armed or running return refresh is dropped. */
-    internal fun cancelReturnRefresh() {
+    fun cancelReturnRefresh() {
         armedReturnMinAgeMillis = null
         stopReturnDwell()
     }
