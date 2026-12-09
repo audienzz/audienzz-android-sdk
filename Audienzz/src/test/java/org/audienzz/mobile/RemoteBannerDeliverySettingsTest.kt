@@ -33,6 +33,8 @@ class RemoteBannerDeliverySettingsTest {
         clearDp: Int? = null,
         returnMinSeconds: Int? = null,
         returnDp: Int? = null,
+        scrollAware: Boolean? = null,
+        minDwellMs: Int? = null,
     ) = RemoteAdUnitConfig(
         1,
         RemoteConfig(
@@ -43,6 +45,8 @@ class RemoteBannerDeliverySettingsTest {
             clearDistanceDpJson = clearDp?.let { kotlinx.serialization.json.JsonPrimitive(it) },
             refreshOnReturnMinSecondsJson = returnMinSeconds?.let { kotlinx.serialization.json.JsonPrimitive(it) },
             refreshOnReturnDistanceDpJson = returnDp?.let { kotlinx.serialization.json.JsonPrimitive(it) },
+            scrollAwareLoading = scrollAware,
+            scrollMinDwellMs = minDwellMs,
         ),
         RemoteGamConfig("/1234/unit", listOf("320x50")),
         RemotePrebidConfig("placement", listOf("320x50")),
@@ -145,6 +149,43 @@ class RemoteBannerDeliverySettingsTest {
             assertEquals("backend refreshTimeSeconds=$seconds", expected, unit.audienzzRefreshIntervalMillis)
             remote.destroy()
         }
+    }
+
+    // endregion
+
+    // region Scroll-aware loading (backend only, off by default)
+
+    @Test fun `scroll-aware loading is off unless the ad config turns it on`() {
+        val v = view()
+        assertFalse(v.resolveScrollAwareLoading(config()))
+        assertTrue(v.resolveScrollAwareLoading(config(scrollAware = true)))
+        assertEquals(1_000L, v.resolveScrollMinDwellMillis(config()))
+        assertEquals(1_500L, v.resolveScrollMinDwellMillis(config(minDwellMs = 1_500)))
+        assertEquals("a non-positive dwell falls back", 1_000L, v.resolveScrollMinDwellMillis(config(minDwellMs = 0)))
+    }
+
+    @Test fun `scroll-aware settings reach the handler before it loads`() {
+        seed(config(scrollAware = true, minDwellMs = 800))
+        view().loadAd()
+        pump()
+        verifyOrder {
+            anyConstructed<AudienzzAdViewHandler>().scrollAwareLoading = true
+            anyConstructed<AudienzzAdViewHandler>().scrollMinDwellMillis = 800L
+            anyConstructed<AudienzzAdViewHandler>().load(any(), any(), any(), any())
+        }
+    }
+
+    @Test fun `scroll-aware fields decode from the remote payload`() {
+        val json = """
+            {"id":1,
+             "config":{"adType":"banner","scrollAwareLoading":true,"scrollMinDwellMs":1200},
+             "gamConfig":{"adUnitPath":"/1234/unit","adSizes":["320x50"]},
+             "prebidConfig":{"placementId":"placement","adSizes":["320x50"]}}
+        """.trimIndent()
+        val decoded = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            .decodeFromString(RemoteAdUnitConfig.serializer(), json)
+        assertEquals(true, decoded.config.scrollAwareLoading)
+        assertEquals(1200, decoded.config.scrollMinDwellMs)
     }
 
     // endregion

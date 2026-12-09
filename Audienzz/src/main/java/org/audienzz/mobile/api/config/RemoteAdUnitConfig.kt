@@ -137,6 +137,19 @@ data class RemoteConfig(
      */
     @SerialName("resizeToPrebidCreative")
     val resizeToPrebidCreative: Boolean? = null,
+    /**
+     * Scroll-aware loading: hold requests while the reader scrolls past the slot too fast to see it,
+     * and drop a request whose slot left the prefetch zone before GAM is asked. Lazy banners only.
+     * null falls back to off (see AudienzzRemoteBannerView.DEFAULT_SCROLL_AWARE_LOADING).
+     */
+    @SerialName("scrollAwareLoading")
+    val scrollAwareLoading: Boolean? = null,
+    /**
+     * Minimum time (ms) the slot must be able to stay on screen to be worth a request while
+     * scroll-aware loading is on. null falls back to 1000.
+     */
+    @SerialName("scrollMinDwellMs")
+    val scrollMinDwellMs: Int? = null,
     /** Reserved height (dp) for the sticky ad wrapper. null falls back to the SDK default (600). */
     @SerialName("stickyMaxHeight")
     val stickyMaxHeight: Int? = null,

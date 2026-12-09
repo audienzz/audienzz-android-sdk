@@ -83,6 +83,15 @@ adheres to [Semantic Versioning](https://semver.org/).
   across attaches and handed to every banner the anchor loads (the banner is created per load, so
   setting them on `banner` did not last). For the React Native and Flutter anchor widgets.
 
+- New: scroll-aware loading for lazy banners, off by default (ad config `scrollAwareLoading`,
+  `scrollMinDwellMs`; `AudienzzAdViewHandler.scrollAwareLoading` / `scrollMinDwellMillis` for
+  hand-built banners). While the reader scrolls past a slot too fast for it to become viewable, no
+  auction starts for it (first load, page replacement or refresh); it is re-evaluated when scrolling
+  slows down or stops. A request whose slot left the prefetch margin before Prebid answered is
+  dropped before GAM is asked, so it never becomes an unrendered GAM response. New
+  `setHostMotionState(hold, inZone)` lets the Flutter / React Native bridges report scrolling the
+  native view cannot see. Diagnostics: `AUDZ load hold|release|drop`.
+
 ## 0.3.7
 
 - **Banners are sized to the Prebid creative.** When a Prebid bid renders through a GAM creative of
