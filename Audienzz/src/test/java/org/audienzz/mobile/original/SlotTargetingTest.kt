@@ -160,7 +160,7 @@ class SlotTargetingTest {
 
     // Layers
 
-    @Test fun `publisher layer wins over the remote one and blanks are ignored`() {
+    @Test fun `publisher and remote layers add up and blanks are ignored`() {
         val slot = SlotTargeting()
         slot.setRemote(
             mapOf("position" to listOf("remote"), "zone" to listOf("z1"), " " to listOf("x")),
@@ -172,10 +172,14 @@ class SlotTargetingTest {
         slot.set("a,b", listOf("x"))
         val expected = mapOf(
             "multi" to setOf("a", "b"),
-            "position" to setOf("publisher"),
+            "position" to setOf("publisher", "remote"),
             "zone" to setOf("z1"),
         )
         assertEquals(expected, slot.effective())
+        slot.set("position", listOf("remote", "other"))
+        assertEquals("a value both set is sent once", setOf("other", "remote"), slot.effective()["position"])
+        slot.update("position", listOf("updated"))
+        assertEquals(setOf("remote", "updated"), slot.effective()["position"])
         slot.remove("position")
         assertEquals(setOf("remote"), slot.effective()["position"])
         slot.clear()
@@ -188,7 +192,7 @@ class SlotTargetingTest {
         unit.slotTargeting.setRemote(mapOf("zone" to listOf("z1"), "position" to listOf("remote")))
         unit.addSlotTargeting("old", "x")
         unit.setSlotTargeting(mapOf("position" to listOf("top", " "), " " to listOf("y")))
-        val expected = mapOf("position" to setOf("top"), "zone" to setOf("z1"))
+        val expected = mapOf("position" to setOf("remote", "top"), "zone" to setOf("z1"))
         assertEquals(expected, unit.getSlotTargeting())
         unit.setSlotTargeting(emptyMap())
         val remoteOnly = mapOf("position" to setOf("remote"), "zone" to setOf("z1"))

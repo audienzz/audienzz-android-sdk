@@ -91,7 +91,7 @@ class RemoteBannerSlotTargetingTest {
 
         val expected = mapOf(
             "extra" to setOf("x"),
-            "position" to setOf("publisher"),
+            "position" to setOf("publisher", "wideboard_3"),
             "zone" to setOf("a", "b"),
         )
         assertEquals(expected, view.getSlotTargeting())
@@ -99,7 +99,7 @@ class RemoteBannerSlotTargetingTest {
 
         view.setSlotTargeting(mapOf("position" to listOf("declarative")))
         assertEquals(
-            mapOf("position" to setOf("declarative"), "zone" to setOf("a", "b")),
+            mapOf("position" to setOf("declarative", "wideboard_3"), "zone" to setOf("a", "b")),
             view.adUnit().getSlotTargeting(),
         )
 

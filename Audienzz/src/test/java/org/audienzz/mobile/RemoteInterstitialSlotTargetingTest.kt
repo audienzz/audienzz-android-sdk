@@ -73,6 +73,10 @@ class RemoteInterstitialSlotTargetingTest {
         assertEquals(expected, built.single().getSlotTargeting())
 
         owner.setSlotTargeting(mapOf("position" to listOf("override")))
-        assertEquals(mapOf("position" to setOf("override")), built.single().getSlotTargeting())
+        assertEquals(
+            "the app's value is added, not swapped in",
+            mapOf("position" to setOf("interstitial_1", "override")),
+            built.single().getSlotTargeting(),
+        )
     }
 }

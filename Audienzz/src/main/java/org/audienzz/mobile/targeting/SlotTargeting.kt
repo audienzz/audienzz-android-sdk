@@ -6,9 +6,10 @@ import org.json.JSONObject
  * Key-values for one ad slot, sent on every auction of that slot only: to Google Ad Manager as
  * custom targeting, and to Prebid inside `app.content.keywords`.
  *
- * Two layers: the slot's remote ad config (`targeting`) and the publisher's calls. The publisher
- * wins a key both set. A value set is replaced, not extended, by a later call for the same key —
- * the same as global targeting (`AudienzzTargetingParams.addGlobalTargeting`).
+ * Two layers that add up: the slot's remote ad config (`targeting`) and the publisher's calls. A
+ * key both set sends the values of both, each once; neither layer overrides the other. Within the
+ * publisher layer a value set is replaced, not extended, by a later call for the same key — the
+ * same as global targeting (`AudienzzTargetingParams.addGlobalTargeting`).
  */
 internal class SlotTargeting {
     private val publisher = LinkedHashMap<String, Set<String>>()
@@ -57,9 +58,17 @@ internal class SlotTargeting {
         }.toMap()
     }
 
-    /** Remote layer overlaid by the publisher's, keys sorted. */
+    /**
+     * Both layers together, keys sorted: a key both set has the values of both
+     * (`position=wideboard_3` from the ad config plus `position=top` from the publisher).
+     */
     @Synchronized
-    fun effective(): Map<String, Set<String>> = (remote + publisher).toSortedMap()
+    fun effective(): Map<String, Set<String>> {
+        val merged = sortedMapOf<String, Set<String>>()
+        remote.forEach { (key, values) -> merged[key] = values }
+        publisher.forEach { (key, values) -> merged[key] = (merged[key].orEmpty() + values).toSortedSet() }
+        return merged
+    }
 
     companion object {
         /**
