@@ -495,8 +495,8 @@ class AudienzzRemoteConfigInterstitial(
 
     /**
      * Adds a key-value sent on every auction of this slot only: to Google Ad Manager as custom
-     * targeting and to Prebid inside `app.content.keywords`. Wins over the same key in the ad
-     * config's `targeting`. See [AudienzzAdUnit.addSlotTargeting]. May be called before the ad
+     * targeting and to Prebid inside `app.content.keywords`. Adds to the ad config's `targeting`:
+     * a key both set sends the values of both. See [AudienzzAdUnit.addSlotTargeting]. May be called before the ad
      * config arrives; it applies from the next auction.
      */
     fun addSlotTargeting(key: String, value: String) = slotTargeting.set(key, listOf(value))
@@ -512,16 +512,16 @@ class AudienzzRemoteConfigInterstitial(
     fun setSlotTargeting(targeting: Map<String, Collection<String>>) =
         slotTargeting.replace(targeting)
 
-    /** Replaces the values of [key]. */
+    /** Replaces the values of [key] set on this ad; the ad config's values of [key] stay. */
     fun updateSlotTargeting(key: String, values: Set<String>) = slotTargeting.update(key, values)
 
-    /** Removes a key the publisher set. A key from the ad config's `targeting` stays. */
+    /** Removes the values of [key] set on this ad. The ad config's values of [key] stay. */
     fun removeSlotTargeting(key: String) = slotTargeting.remove(key)
 
-    /** Removes every key the publisher set. Keys from the ad config's `targeting` stay. */
+    /** Removes every value set on this ad. The ad config's `targeting` stays. */
     fun clearSlotTargeting() = slotTargeting.clear()
 
-    /** The key-values this slot's next auction sends. */
+    /** The key-values this slot's next auction sends: the ad config's and this ad's together. */
     fun getSlotTargeting(): Map<String, Set<String>> = slotTargeting.effective()
 
     companion object {

@@ -132,9 +132,14 @@ of strings:
   "targeting": { "position": "wideboard_3", "zone": ["home", "top"] } }
 ```
 
-Anything else in the object is ignored, and a malformed `targeting` never fails the ad config. A key
-the app sets wins over the same key from the ad config; `clearSlotTargeting` and `setSlotTargeting`
-change only the app's keys. *This field is a proposal for the ws-sdk-config backend; until the
+Anything else in the object is ignored, and a malformed `targeting` never fails the ad config.
+
+The ad config's key-values and the app's **add up**; neither overrides the other. A key both set is
+sent with the values of both, each once: `"position": "wideboard_3"` in the ad config plus
+`addSlotTargeting("position", "top")` sends `position=top,wideboard_3`. `addSlotTargeting(key, values)`,
+`updateSlotTargeting`, `setSlotTargeting`, `removeSlotTargeting` and `clearSlotTargeting` change only
+the app's values; the ad config's stay. `getSlotTargeting` returns what the next auction sends, both
+together. *This field is a proposal for the ws-sdk-config backend; until the
 backend sends it, slot key-values come from the app only.*
 
 **Where they go, every auction:**
