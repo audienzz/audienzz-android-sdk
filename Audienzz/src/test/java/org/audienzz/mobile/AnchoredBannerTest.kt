@@ -101,9 +101,14 @@ class AnchoredBannerTest {
 
     // region Remote banner: sizes and collapsible extras
 
-    private fun buildRemote(cfg: RemoteAdUnitConfig, collapsible: String? = null): AdManagerAdView {
+    private fun buildRemote(
+        cfg: RemoteAdUnitConfig,
+        collapsible: String? = null,
+        eager: Boolean = false,
+    ): AdManagerAdView {
         val banner = AudienzzRemoteBannerView(activity, "611")
         banner.collapsiblePlacement = collapsible
+        banner.loadsEagerly = eager
         content.addView(banner)
         banner.measure(
             View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
@@ -214,14 +219,24 @@ class AnchoredBannerTest {
         return a
     }
 
+    /** [filled]: the first ad arrived (the bar, tab and margin only show from then on). */
     private fun attached(
         cfg: RemoteAdUnitConfig? = config(),
+        filled: Boolean = true,
         configure: (AudienzzAnchoredBannerView) -> Unit = {},
     ): AudienzzAnchoredBannerView {
         val a = newAnchor(cfg, configure)
         a.attach(activity)
         idle()
+        if (filled && a.banner != null) fill(a)
         return a
+    }
+
+    /** A creative as tall as the reserved anchored slot. */
+    private fun fill(a: AudienzzAnchoredBannerView) {
+        a.banner?.minimumHeight = reserved
+        a.listenerForTesting.onAdLoaded()
+        idle()
     }
 
     private val reserved: Int
@@ -295,8 +310,22 @@ class AnchoredBannerTest {
         assertNull("a closed anchor stays away", b.parent)
     }
 
+    @Test fun `nothing shows before the first ad, the slot stays measurable`() {
+        val a = attached(filled = false)
+        assertTrue(a.isEmpty)
+        assertEquals(0, contentMargin)
+        assertEquals(View.INVISIBLE, a.tabForTesting.visibility)
+        assertEquals(Color.TRANSPARENT, (a.barForTesting.background as ColorDrawable).color)
+        assertFalse("touches pass through", a.dispatchTouchEvent(obtainTouch()))
+        assertTrue("reserved for the viewport gate", a.barForTesting.height >= reserved)
+        fill(a)
+        assertFalse(a.isEmpty)
+        assertEquals(reserved + tab, contentMargin)
+        assertEquals(View.VISIBLE, a.tabForTesting.visibility)
+    }
+
     @Test fun `a first no-fill hides the bar, a later fill brings it back`() {
-        val a = attached()
+        val a = attached(filled = false)
         a.listenerForTesting.onAdFailedToLoad(mockk<LoadAdError>(relaxed = true))
         idle()
         assertTrue(a.isEmpty)
@@ -339,7 +368,7 @@ class AnchoredBannerTest {
 
     @Test fun `ad listener is forwarded`() {
         val events = mutableListOf<String>()
-        val a = attached {
+        val a = attached(filled = false) {
             it.adListener = object : AdListener() {
                 override fun onAdLoaded() { events += "loaded" }
                 override fun onAdFailedToLoad(error: LoadAdError) { events += "failed" }
@@ -408,14 +437,13 @@ class AnchoredBannerTest {
         interval: Int = 0,
         fillIsCollapsible: Boolean = true,
         cfg: RemoteAdUnitConfig = config(),
-    ) = attached(cfg) {
+    ) = attached(cfg, filled = false) {
         it.collapsible = true
         it.collapsibleMaxPerSession = max
         it.collapsibleMinIntervalSeconds = interval
         it.isCollapsibleFill = { fillIsCollapsible }
     }
 
-    private fun fill(a: AudienzzAnchoredBannerView) = a.listenerForTesting.onAdLoaded()
 
     private fun reattach(a: AudienzzAnchoredBannerView) {
         a.attach(activity)
@@ -433,9 +461,10 @@ class AnchoredBannerTest {
         val a = collapsibleAnchor(max = 1)
         assertTrue(a.requestsCollapsible)
         assertEquals("bottom", a.banner?.collapsiblePlacement)
-        assertEquals(reserved, contentMargin)   // Google's chevron, not our tab
         fill(a)
+        assertEquals(reserved, contentMargin)   // Google's chevron, not our tab
         reattach(a)
+        fill(a)
         assertFalse(a.requestsCollapsible)
         assertNull(a.banner?.collapsiblePlacement)
         assertEquals(View.VISIBLE, a.tabForTesting.visibility)
@@ -630,6 +659,93 @@ class AnchoredBannerTest {
         assertFalse(a.isWaitingForTrigger)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
         assertNull(a.parent)
+    }
+
+    // endregion
+
+    // region Inline mode
+
+    /** A column: a container above a stand-in for the app's own bottom navigation. */
+    private fun inlineAnchor(
+        configure: (AudienzzAnchoredBannerView) -> Unit = {},
+    ): Pair<AudienzzAnchoredBannerView, FrameLayout> {
+        val column = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+        }
+        val page = View(activity)
+        val container = FrameLayout(activity)
+        val nav = View(activity)
+        column.addView(page, android.widget.LinearLayout.LayoutParams(-1, 0, 1f))
+        column.addView(container, android.widget.LinearLayout.LayoutParams(-1, -2))
+        column.addView(nav, android.widget.LinearLayout.LayoutParams(-1, dp(56)))
+        activity.setContentView(column)
+        val a = newAnchor(config(), configure)
+        a.attachInline(container)
+        idle()
+        return a to container
+    }
+
+    @Test fun `inline is 0 high until the first ad and loads at once`() {
+        val (a, container) = inlineAnchor()
+        assertTrue(a.isInline)
+        assertTrue(a.isEmpty)
+        assertSame(container, a.parent)
+        assertEquals(0, container.height)
+        assertTrue("eager load", a.banner!!.loadsEagerly)
+    }
+
+    @Test fun `an eager banner loads without the viewport gate whatever lazyLoad says`() {
+        val lazy = Json.decodeFromString(
+            RemoteAdUnitConfig.serializer(),
+            json().replace("\"lazyLoad\":false", "\"lazyLoad\":true"),
+        )
+        buildRemote(lazy, eager = true)
+        io.mockk.verify { anyConstructed<AudienzzAdViewHandler>().load(false, any(), any(), any()) }
+    }
+
+    @Test fun `inline fill takes the ad plus the tab, nothing else moves`() {
+        var reported = -1
+        val (a, container) = inlineAnchor { it.onInsetChanged = { px -> reported = px } }
+        fill(a)
+        assertFalse(a.isEmpty)
+        assertEquals(reserved + tab, reported)
+        assertTrue(container.height >= reserved + tab)
+        assertTrue("no transparent touch strip inline", container.height < reserved + dp(48))
+        assertEquals(View.VISIBLE, a.tabForTesting.visibility)
+        assertTrue(a.clipChildren)
+    }
+
+    @Test fun `inline in a container its host sizes reports the full height`() {
+        val host = FrameLayout(activity)
+        activity.setContentView(host)
+        val container = FrameLayout(activity)
+        host.addView(container, FrameLayout.LayoutParams(-1, 1))
+        var reported = -1
+        val a = newAnchor(config()) { it.onInsetChanged = { px -> reported = px } }
+        a.attachInline(container)
+        idle()
+        fill(a)
+        assertEquals(reserved + tab, reported)
+    }
+
+    @Test fun `inline no-fill stays 0 high and detach reports 0`() {
+        var reported = -1
+        val (a, container) = inlineAnchor { it.onInsetChanged = { px -> reported = px } }
+        a.listenerForTesting.onAdFailedToLoad(mockk<LoadAdError>(relaxed = true))
+        idle()
+        assertEquals(0, container.height)
+        fill(a)
+        a.detach()
+        assertEquals(0, reported)
+        assertNull(a.parent)
+    }
+
+    @Test fun `inline collapse keeps only the tab`() {
+        val (a, container) = inlineAnchor()
+        fill(a)
+        a.setCollapsed(true, animated = false)
+        idle()
+        assertTrue("tab (+ hairline) only: ${container.height}", abs(container.height - tab) <= 2)
     }
 
     // endregion

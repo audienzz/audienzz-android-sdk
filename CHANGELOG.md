@@ -5,6 +5,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- **Anchor: hidden until the first ad, and inline mode.** `AudienzzAnchoredBannerView` no longer
+  shows its bar, tab or content margin before the first ad arrives: the slot is reserved but
+  transparent (touches pass through), and the tab and hairline fade in on fill; with no fill
+  nothing appears. The ad itself is never hidden, so the viewport gate and impressions are
+  unchanged. New `attachInline(container)` puts the anchor in a container the app places (e.g.
+  above its own bottom navigation) instead of docking it to the host's edge: it takes space in the
+  layout (0 until the first ad, then ad plus tab), moves no other view, loads at once whatever
+  `lazyLoad` says, and reports its height through `onInsetChanged`; `isInline` tells the mode.
 - **Anchor close duration and show triggers.** `AudienzzAnchoredBannerView` reads three new
   `anchorConfig` fields (app values on the view win): `closeDuration` (`SESSION` default, `PAGE` =
   shows again on the next attach, or `<n>m` / `<n>h` / `<n>d`, persisted in SharedPreferences and

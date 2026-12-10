@@ -60,9 +60,16 @@ import kotlin.math.max
  * [collapsibleMaxPerSession] / [collapsibleMinIntervalSeconds] cap how often the expanded overlay
  * may open; a capped load is a normal anchor (with the COLLAPSE tab, if set).
  *
- * Until the first ad arrives the slot is reserved; if that first request fails (no fill), the bar,
- * tab and margin go away and touches pass through, so a later refresh can still fill it. Banners
- * are page-scoped: report the screen's `pageImpression` first, and attach the anchor per screen.
+ * Nothing shows before the first ad arrives: the slot is reserved but transparent (no bar, no tab,
+ * no margin, touches pass through), and the bar, tab and margin come in on fill. With no fill
+ * nothing ever appears; the empty slot keeps its place so a later refresh can still fill it. The ad
+ * itself is never hidden, so the viewport gate and impressions work as for any banner. Banners are
+ * page-scoped: report the screen's `pageImpression` first, and attach the anchor per screen.
+ *
+ * Inline mode ([attachInline]): the anchor goes into a container the app places, e.g. above its
+ * own bottom navigation, and takes space in the layout instead of docking to the host's edge
+ * and moving the content. Its height is 0 until the first ad and wraps the ad (plus the tab)
+ * after that.
  *
  * ```kotlin
  * val anchor = AudienzzAnchoredBannerView(this, "611")   // ad config with type ANCHORED
@@ -197,8 +204,15 @@ class AudienzzAnchoredBannerView(
     var isCollapsed = false
         private set
 
-    /** true while the first request of this attach came back empty (bar, tab and margin hidden). */
-    var isEmpty = false
+    /**
+     * true while no ad has filled this attach yet (before the first ad, or after a first no-fill):
+     * bar, tab and margin hidden; inline, the height is 0.
+     */
+    var isEmpty = true
+        private set
+
+    /** true when attached with [attachInline]. */
+    var isInline = false
         private set
 
     /** true while a close by the user still applies (see [closeDuration]). */
@@ -276,6 +290,7 @@ class AudienzzAnchoredBannerView(
     /**
      * The space the anchor takes from the content, in px, whenever it changes (0 when detached,
      * empty or closed). For hosts that make room themselves (Compose) instead of passing `content`.
+     * Inline ([attachInline]) it is the anchor's own height in the container.
      */
     var onInsetChanged: ((Int) -> Unit)? = null
 
@@ -323,7 +338,7 @@ class AudienzzAnchoredBannerView(
     private val bar = FrameLayout(context)
     private val adContainer = FrameLayout(context)
 
-    private var host: FrameLayout? = null
+    private var host: ViewGroup? = null
     private var contentViews: List<View> = emptyList()
     private var scope: CoroutineScope? = null
     private var started = false
@@ -336,7 +351,7 @@ class AudienzzAnchoredBannerView(
         override fun onAdLoaded() {
             hasFill = true
             adContainer.minimumHeight = 0
-            setEmpty(false)
+            setEmpty(false, animated = true)
             // Google expands a collapsible ad once per request id: count the first collapsible fill.
             val b = banner
             if (collapsibleExpansionPending && b != null && isCollapsibleFill(b)) {
@@ -415,14 +430,31 @@ class AudienzzAnchoredBannerView(
      */
     @JvmOverloads
     fun attach(host: FrameLayout, content: View? = null) {
+        begin(host, inline = false) {
+            content?.let { listOf(it) }
+                ?: (0 until host.childCount).map { host.getChildAt(it) }.filter { it !== this }
+        }
+    }
+
+    /**
+     * Inline mode: adds the anchor to [container] (full width, wrap content) and loads the ad once
+     * the ad config is known (and the show condition, if any, is met). Place the container where
+     * the anchor belongs, e.g. above a custom bottom navigation; the anchor takes its height there
+     * (0 until the first ad) instead of moving other views, and [onInsetChanged] reports it.
+     */
+    fun attachInline(container: ViewGroup) {
+        begin(container, inline = true) { emptyList() }
+    }
+
+    private fun begin(host: ViewGroup, inline: Boolean, content: () -> List<View>) {
         detach()
         if (isClosedForSession) return
         this.host = host
-        contentViews = content?.let { listOf(it) }
-            ?: (0 until host.childCount).map { host.getChildAt(it) }.filter { it !== this }
+        isInline = inline
+        contentViews = content()
         isCollapsed = false
         hasFill = false
-        isEmpty = false
+        isEmpty = true
         val attachScope = CoroutineScope(configDispatcher + SupervisorJob())
         scope = attachScope
         attachScope.launch {
@@ -458,7 +490,7 @@ class AudienzzAnchoredBannerView(
     fun setCollapsed(collapsed: Boolean, animated: Boolean = true) {
         if (collapsed == isCollapsed) return
         isCollapsed = collapsed
-        if (animated) host?.let { TransitionManager.beginDelayedTransition(it) }
+        if (animated) layoutRoot?.let { TransitionManager.beginDelayedTransition(it) }
         if (collapsed) banner?.onPause() else banner?.onResume()
         adContainer.visibility = if (collapsed) View.GONE else View.VISIBLE
         updateTab()
@@ -525,13 +557,13 @@ class AudienzzAnchoredBannerView(
         }
 
     /** Runs once the config is known: shows now, or waits for the show condition. */
-    private fun start(host: FrameLayout, config: RemoteAdUnitConfig) {
+    private fun start(host: ViewGroup, config: RemoteAdUnitConfig) {
         applyRemoteAnchorConfig(config.anchorConfig)
         if (showAfterScrollDp > 0f || showAfterSeconds > 0.0) armTrigger(host) else show(host)
     }
 
     /** Waits for the first show condition (scroll distance or delay), then shows. */
-    private fun armTrigger(host: FrameLayout) {
+    private fun armTrigger(host: ViewGroup) {
         cancelTrigger()
         isWaitingForTrigger = true
         val fire = {
@@ -541,7 +573,9 @@ class AudienzzAnchoredBannerView(
             }
         }
         val scrollView = if (showAfterScrollDp > 0f) {
-            triggerScrollView ?: findScrollView(host, exclude = this)
+            // Inline the container holds only the anchor: look through the whole screen.
+            triggerScrollView
+                ?: findScrollView(if (isInline) host.rootView else host, exclude = this)
         } else {
             null
         }
@@ -580,19 +614,27 @@ class AudienzzAnchoredBannerView(
     }
 
     /** Lays the anchor out and loads. */
-    private fun show(host: FrameLayout) {
+    private fun show(host: ViewGroup) {
         started = true
         updateCollapsibleRequest()
         buildLayout()
         applyAppearance()
-        updateTab()
+        applyEmptyChrome()
+        // Inline the tab is inside, and the empty (0 high) anchor must clip the loading ad, which
+        // also keeps the viewport gate and `placementVisible` from seeing it before it shows.
+        clipChildren = isInline
+        clipToPadding = isInline
         host.addView(
             this,
-            FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                LayoutParams.WRAP_CONTENT,
-                if (position == Position.BOTTOM) Gravity.BOTTOM else Gravity.TOP,
-            ),
+            if (isInline) {
+                ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            } else {
+                FrameLayout.LayoutParams(
+                    LayoutParams.MATCH_PARENT,
+                    LayoutParams.WRAP_CONTENT,
+                    if (position == Position.BOTTOM) Gravity.BOTTOM else Gravity.TOP,
+                )
+            },
         )
         val listener = OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateSystemOverlap() }
         hostLayoutListener = listener
@@ -607,9 +649,12 @@ class AudienzzAnchoredBannerView(
         removeAllViews()
         val bottom = position == Position.BOTTOM
         val touch = dp(TOUCH_TARGET_DP)
+        // Docked, the row is a touch target tall and overlaps the content; inline it takes space in
+        // the app's layout, so it is only the pill's height.
+        val rowHeight = if (isInline) tabHeightPx else touch
         tabTarget.layoutParams = FrameLayout.LayoutParams(
             touch,
-            touch,
+            rowHeight,
             (if (bottom) Gravity.BOTTOM else Gravity.TOP) or Gravity.END,
         ).apply { marginEnd = dp(TAB_END_MARGIN_DP) - (touch - dp(TAB_WIDTH_DP)) / 2 }
         (tabPill.layoutParams as FrameLayout.LayoutParams).gravity =
@@ -617,7 +662,7 @@ class AudienzzAnchoredBannerView(
         tabPill.roundTop = bottom
         // The tab row is a touch target tall; only the pill's height is reserved from the content,
         // the rest overlaps it transparently and lets touches through.
-        tabRow.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, touch)
+        tabRow.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, rowHeight)
         hairline.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, max(1, (density / 2).toInt()))
         bar.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         if (bottom) {
@@ -640,6 +685,9 @@ class AudienzzAnchoredBannerView(
             null
         }
         b.setAdListener(bannerListener)
+        // Inline the slot is 0 high until the ad arrives, so the viewport gate never sees it: load
+        // at once. Docked, the reserved (transparent) slot is on screen anyway.
+        b.loadsEagerly = isInline
         b.onAdSizeChanged = { size -> onAdSizeChanged?.invoke(size) }
         screenKey?.let { b.setScreen(it) }
         b.setSlotTargeting(slotTargeting)
@@ -660,8 +708,8 @@ class AudienzzAnchoredBannerView(
         if (!started) return
         banner?.destroy()
         banner = null
+        // Keeps the bar state (filled or empty) until the new banner fills or fails.
         hasFill = false
-        setEmpty(false)
         // The new banner gets a new collapsible request id, i.e. may expand again: ask the cap.
         updateCollapsibleRequest()
         updateTab()
@@ -772,13 +820,43 @@ class AudienzzAnchoredBannerView(
      * Empty = the first request of this attach failed: no bar, no tab, no margin, touches pass
      * through. The slot keeps its size so the viewport gate still lets a refresh run.
      */
-    private fun setEmpty(empty: Boolean) {
+    private fun setEmpty(empty: Boolean, animated: Boolean = false) {
         if (empty == isEmpty) return
         isEmpty = empty
-        applyAppearance()
-        hairline.visibility = if (empty) View.INVISIBLE else View.VISIBLE
-        updateTab()
+        applyEmptyChrome()
+        // The first fill fades the tab and hairline in. (No layout transition: a transition on the
+        // host still running when the screen detaches the anchor kept it from attaching again.)
+        if (animated && !empty && isAttachedToWindow) {
+            for (view in listOf(tabRow, hairline)) {
+                view.alpha = 0f
+                view.animate().alpha(1f).setDuration(FILL_FADE_MS).start()
+            }
+        }
         updateInset()
+        if (isInline) requestLayout()
+    }
+
+    private fun applyEmptyChrome() {
+        applyAppearance()
+        hairline.visibility = if (isEmpty) View.INVISIBLE else View.VISIBLE
+        updateTab()
+    }
+
+    /**
+     * The view whose layout an anchor change moves: the host docked (the content's margin
+     * changes), the container's parent inline (the container's height changes).
+     */
+    private val layoutRoot: ViewGroup?
+        get() = if (isInline) (host?.parent as? ViewGroup) ?: host else host
+
+    // Inline, the anchor is as tall as its content whatever the container offers: a host that
+    // sizes the container from [onInsetChanged] (Flutter, React Native) starts it at 0, and a
+    // squeezed ad would report a squeezed height. Empty, it takes no space; its children still
+    // measure at full size, so the banner loads into a properly sized (clipped) slot.
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (!isInline) return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        if (isEmpty) setMeasuredDimension(measuredWidth, 0)
     }
 
     /** Space taken from the content: the ad area (not the system bars it covers) plus the tab. */
@@ -901,6 +979,7 @@ class AudienzzAnchoredBannerView(
         private const val TAB_END_MARGIN_DP = 12
         /** Material minimum touch target. */
         internal const val TOUCH_TARGET_DP = 48
+        private const val FILL_FADE_MS = 250L
         private const val CLOSE_FADE_MS = 200L
 
         private val DEFAULT_BACKGROUND = AnchorColor(0xFFF2F2F7.toInt(), 0xFF1C1C1E.toInt())
