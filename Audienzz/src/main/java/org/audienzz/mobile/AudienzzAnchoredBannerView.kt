@@ -3,18 +3,22 @@ package org.audienzz.mobile
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
 import android.transition.TransitionManager
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.annotation.ColorInt
@@ -32,6 +36,9 @@ import kotlinx.coroutines.launch
 import org.audienzz.mobile.api.config.RemoteAdUnitConfig
 import org.audienzz.mobile.api.config.RemoteAnchorConfig
 import org.audienzz.mobile.di.MainComponent
+import java.lang.ref.WeakReference
+import java.lang.reflect.Method
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -63,6 +70,9 @@ import kotlin.math.max
  * // anchor.detach()                                      // in onDestroy
  * ```
  *
+ * Optional show conditions ([showAfterScrollDp], [showAfterSeconds]) and [closeDuration] need no
+ * publisher code either.
+ *
  * The backend `anchorConfig` block does not exist yet; until it does, everything is set on the
  * view. Content descriptions are English only.
  */
@@ -79,10 +89,18 @@ class AudienzzAnchoredBannerView(
      * - NONE: no control, the banner stays.
      * - COLLAPSE: chevron tab, collapses/expands (refresh pauses while collapsed). Not shown when
      *   [collapsible] is on, since Google's chevron would sit next to ours.
-     * - CLOSE: × tab, removes the banner and keeps it away for this ad config for the rest of the
-     *   app session (attaching again does nothing).
+     * - CLOSE: × tab, removes the banner and keeps it away for this ad config for as long as
+     *   [closeDuration] says (by default the rest of the app session; attaching again does nothing).
      */
     enum class ControlStyle { NONE, COLLAPSE, CLOSE }
+
+    /**
+     * How long a close (× tab) lasts.
+     * - SESSION: until the app restarts (default).
+     * - PAGE: until the anchor is attached again (next screen).
+     * - TIMED: [closeDurationSeconds], survives app restarts.
+     */
+    enum class CloseDuration { SESSION, PAGE, TIMED }
 
     /** One color for light and one for dark mode. */
     data class AnchorColor(@ColorInt val light: Int, @ColorInt val dark: Int = light) {
@@ -183,8 +201,65 @@ class AudienzzAnchoredBannerView(
     var isEmpty = false
         private set
 
+    /** true while a close by the user still applies (see [closeDuration]). */
     val isClosedForSession: Boolean
-        get() = adConfigId in closedAdConfigIds
+        get() {
+            if (adConfigId in closedAdConfigIds) return true
+            val until = prefs()?.getLong(CLOSED_UNTIL_KEY_PREFIX + adConfigId, 0L) ?: 0L
+            return until > System.currentTimeMillis()
+        }
+
+    /** See [CloseDuration]. Backend `anchorConfig.closeDuration` unless set here. */
+    var closeDuration: CloseDuration = CloseDuration.SESSION
+        set(value) {
+            field = value
+            closeDurationSetByApp = true
+        }
+    private var closeDurationSetByApp = false
+
+    /** Seconds for [CloseDuration.TIMED]. */
+    var closeDurationSeconds: Long = 0
+
+    /**
+     * Show only after the user scrolled this many dp (0 = no scroll condition). The scroll view is
+     * found in the host's hierarchy (or set [triggerScrollView]); without one the condition is
+     * skipped. Set before [attach].
+     */
+    var showAfterScrollDp: Float = 0f
+        set(value) {
+            field = value
+            scrollTriggerSetByApp = true
+        }
+    private var scrollTriggerSetByApp = false
+
+    /** Show only after this many seconds (0 = no delay). With both set, the first one wins. */
+    var showAfterSeconds: Double = 0.0
+        set(value) {
+            field = value
+            delayTriggerSetByApp = true
+        }
+    private var delayTriggerSetByApp = false
+
+    private var triggerScrollViewRef: WeakReference<View>? = null
+
+    /**
+     * Scroll container watched for [showAfterScrollDp]; null = the largest vertically scrollable
+     * view in the host. Held weakly.
+     */
+    var triggerScrollView: View?
+        get() = triggerScrollViewRef?.get()
+        set(value) {
+            triggerScrollViewRef = value?.let { WeakReference(it) }
+        }
+
+    /** true while the anchor waits for its show condition. */
+    var isWaitingForTrigger = false
+        private set
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingDelay: Runnable? = null
+    private var scrollListener: ViewTreeObserver.OnScrollChangedListener? = null
+    private var scrollObserver: ViewTreeObserver? = null
 
     /** Google callbacks of the banner, after the anchor has handled them. */
     var adListener: AdListener? = null
@@ -293,6 +368,7 @@ class AudienzzAnchoredBannerView(
 
     init {
         orientation = VERTICAL
+        appContext = context.applicationContext ?: context
         clipChildren = false
         clipToPadding = false
 
@@ -333,7 +409,7 @@ class AudienzzAnchoredBannerView(
 
     /**
      * Adds the anchor to [host] at its bottom (top) edge and loads the ad once the ad config is
-     * known; nothing shows before that. [content] is the view whose margin makes room for the
+     * known (and the show condition, if any, is met); nothing shows before that. [content] is the view whose margin makes room for the
      * anchor; null takes the host's other children (the activity's layout when the host is the
      * content view). Use [onInsetChanged] to make room yourself.
      */
@@ -361,6 +437,7 @@ class AudienzzAnchoredBannerView(
 
     /** Removes the anchor, destroys the banner and gives the content its space back. */
     fun detach() {
+        cancelTrigger()
         scope?.cancel()
         scope = null
         banner?.destroy()
@@ -408,10 +485,19 @@ class AudienzzAnchoredBannerView(
         tabPill.invalidate()
     }
 
-    /** Closes the anchor for the rest of the app session (the × tab calls this). */
+    /** Closes the anchor for as long as [closeDuration] says (the × tab calls this). */
     fun close() {
         if (host == null) return
-        closedAdConfigIds += adConfigId
+        when (closeDuration) {
+            CloseDuration.SESSION -> closedAdConfigIds += adConfigId
+            CloseDuration.PAGE -> Unit
+            CloseDuration.TIMED -> prefs()?.edit()
+                ?.putLong(
+                    CLOSED_UNTIL_KEY_PREFIX + adConfigId,
+                    System.currentTimeMillis() + closeDurationSeconds * MILLIS_PER_SECOND,
+                )
+                ?.apply()
+        }
         animate().alpha(0f).setDuration(CLOSE_FADE_MS).withEndAction {
             detach()
             alpha = 1f
@@ -438,9 +524,64 @@ class AudienzzAnchoredBannerView(
             controlStyle
         }
 
+    /** Runs once the config is known: shows now, or waits for the show condition. */
     private fun start(host: FrameLayout, config: RemoteAdUnitConfig) {
-        started = true
         applyRemoteAnchorConfig(config.anchorConfig)
+        if (showAfterScrollDp > 0f || showAfterSeconds > 0.0) armTrigger(host) else show(host)
+    }
+
+    /** Waits for the first show condition (scroll distance or delay), then shows. */
+    private fun armTrigger(host: FrameLayout) {
+        cancelTrigger()
+        isWaitingForTrigger = true
+        val fire = {
+            if (isWaitingForTrigger && this.host === host && !started) {
+                cancelTrigger()
+                show(host)
+            }
+        }
+        val scrollView = if (showAfterScrollDp > 0f) {
+            triggerScrollView ?: findScrollView(host, exclude = this)
+        } else {
+            null
+        }
+        if (scrollView != null) {
+            val start = verticalScrollOffset(scrollView)
+            val distancePx = showAfterScrollDp * density
+            val listener = ViewTreeObserver.OnScrollChangedListener {
+                if (abs(verticalScrollOffset(scrollView) - start) >= distancePx) {
+                    mainHandler.post(fire)
+                }
+            }
+            val observer = scrollView.viewTreeObserver
+            observer.addOnScrollChangedListener(listener)
+            scrollListener = listener
+            scrollObserver = observer
+        }
+        if (showAfterSeconds > 0.0) {
+            val delayed = Runnable { fire() }
+            pendingDelay = delayed
+            mainHandler.postDelayed(delayed, (showAfterSeconds * MILLIS_PER_SECOND).toLong())
+        } else if (scrollView == null) {
+            Log.d(TAG, "$adConfigId: no scroll view, showing now")
+            fire()
+        }
+    }
+
+    private fun cancelTrigger() {
+        isWaitingForTrigger = false
+        pendingDelay?.let { mainHandler.removeCallbacks(it) }
+        pendingDelay = null
+        scrollListener?.let { listener ->
+            scrollObserver?.takeIf { it.isAlive }?.removeOnScrollChangedListener(listener)
+        }
+        scrollListener = null
+        scrollObserver = null
+    }
+
+    /** Lays the anchor out and loads. */
+    private fun show(host: FrameLayout) {
+        started = true
         updateCollapsibleRequest()
         buildLayout()
         applyAppearance()
@@ -565,6 +706,27 @@ class AudienzzAnchoredBannerView(
                 "CLOSE" -> controlStyle = ControlStyle.CLOSE
             }
             controlSetByApp = false
+        }
+        if (!closeDurationSetByApp) {
+            val raw = remote.closeDuration?.trim()?.uppercase()
+            val seconds = raw?.let { parseDuration(it) }
+            when {
+                raw == "SESSION" -> closeDuration = CloseDuration.SESSION
+                raw == "PAGE" -> closeDuration = CloseDuration.PAGE
+                seconds != null -> {
+                    closeDuration = CloseDuration.TIMED
+                    closeDurationSeconds = seconds
+                }
+            }
+            closeDurationSetByApp = false
+        }
+        if (!scrollTriggerSetByApp) {
+            remote.showAfterScrollPoints?.takeIf { it > 0 }?.let { showAfterScrollDp = it.toFloat() }
+            scrollTriggerSetByApp = false
+        }
+        if (!delayTriggerSetByApp) {
+            remote.showAfterSeconds?.takeIf { it > 0 }?.let { showAfterSeconds = it }
+            delayTriggerSetByApp = false
         }
         if (!collapsibleSetByApp && remote.collapsible != null) {
             collapsible = remote.collapsible
@@ -745,11 +907,85 @@ class AudienzzAnchoredBannerView(
         private val DEFAULT_HAIRLINE = AnchorColor(0xFFC6C6C8.toInt(), 0xFF38383A.toInt())
         private val DEFAULT_ICON = AnchorColor(Color.BLACK, Color.WHITE)
 
+        private const val MILLIS_PER_SECOND = 1000
+        private const val PREFS_NAME = "org.audienzz.mobile.anchor"
+        internal const val CLOSED_UNTIL_KEY_PREFIX = "au_anchor_closed_until_"
+
         /** Ad configs the user closed in this app session. */
         private val closedAdConfigIds = mutableSetOf<String>()
 
+        /** Set by the first anchor; reaches the SharedPreferences holding timed closes. */
+        @Volatile private var appContext: Context? = null
+
+        private fun prefs(): SharedPreferences? =
+            appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        /** Forgets every close (session and persisted [CloseDuration.TIMED] ones). */
         @JvmStatic
-        fun resetClosedForSession() = closedAdConfigIds.clear()
+        fun resetClosedForSession() {
+            closedAdConfigIds.clear()
+            val p = prefs() ?: return
+            val editor = p.edit()
+            p.all.keys.filter { it.startsWith(CLOSED_UNTIL_KEY_PREFIX) }.forEach { editor.remove(it) }
+            editor.apply()
+        }
+
+        /** `30m`, `24h`, `7d` (case-insensitive) to seconds; null for anything else. */
+        @JvmStatic
+        fun parseDuration(raw: String): Long? {
+            val value = raw.trim().uppercase()
+            if (value.length < 2) return null
+            val n = value.dropLast(1).toDoubleOrNull()?.takeIf { it > 0 } ?: return null
+            val unit = when (value.last()) {
+                'M' -> 60L
+                'H' -> 3_600L
+                'D' -> 86_400L
+                else -> return null
+            }
+            return (n * unit).toLong()
+        }
+
+        /**
+         * The largest vertically scrollable view under [root] (breadth-first), skipping [exclude].
+         * Scrollable = can scroll up or down now (ScrollView, NestedScrollView, RecyclerView, any
+         * view whose content is taller than it).
+         */
+        internal fun findScrollView(root: View, exclude: View? = null): View? {
+            val queue = ArrayDeque<View>().apply { add(root) }
+            var best: View? = null
+            var bestArea = -1L
+            while (queue.isNotEmpty()) {
+                val view = queue.removeFirst()
+                if (view === exclude) continue
+                if (view.visibility == View.VISIBLE && view.alpha > 0f && isVerticalScroller(view)) {
+                    val area = view.width.toLong() * view.height
+                    if (area > bestArea) {
+                        best = view
+                        bestArea = area
+                    }
+                }
+                if (view is ViewGroup) {
+                    for (i in 0 until view.childCount) queue.add(view.getChildAt(i))
+                }
+            }
+            return best
+        }
+
+        private fun isVerticalScroller(view: View) =
+            view.canScrollVertically(1) || view.canScrollVertically(-1)
+
+        private val offsetMethods = HashMap<Class<*>, Method?>()
+
+        /**
+         * Scroll distance of [view] from its top: `computeVerticalScrollOffset()` where the class
+         * makes it public (RecyclerView, whose scrollY stays 0), else `scrollY`.
+         */
+        internal fun verticalScrollOffset(view: View): Int {
+            val method = offsetMethods.getOrPut(view.javaClass) {
+                runCatching { view.javaClass.getMethod("computeVerticalScrollOffset") }.getOrNull()
+            }
+            return method?.let { runCatching { it.invoke(view) as? Int }.getOrNull() } ?: view.scrollY
+        }
 
         /** Forgets the expanded collapsible ads counted in this app session (all ad configs). */
         @JvmStatic

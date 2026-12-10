@@ -106,6 +106,25 @@ data class RemoteAnchorConfig(
     val collapsibleMinIntervalSeconds: Int? = null,
     @SerialName("colors")
     val colors: Colors? = null,
+    /**
+     * How long a closed anchor stays hidden: `SESSION` (default, until the app restarts), `PAGE`
+     * (until the anchor is attached again, e.g. next screen), or a duration `<n>m` / `<n>h` /
+     * `<n>d` that survives app restarts.
+     */
+    @SerialName("closeDuration")
+    val closeDuration: String? = null,
+    /**
+     * Show the anchor only after the user scrolled this many dp (the SDK finds the scroll view
+     * itself). Absent = no scroll condition.
+     */
+    @SerialName("showAfterScrollPoints")
+    val showAfterScrollPoints: Double? = null,
+    /**
+     * Show the anchor only after this many seconds on the screen. Absent = no delay. With both
+     * conditions set, whichever happens first shows the anchor.
+     */
+    @SerialName("showAfterSeconds")
+    val showAfterSeconds: Double? = null,
 ) {
     /** Hex colors (`#RGB`, `#RRGGBB`, `#RRGGBBAA`) for light and dark mode. */
     @Serializable

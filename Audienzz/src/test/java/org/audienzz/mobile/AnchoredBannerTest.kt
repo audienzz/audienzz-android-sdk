@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ScrollView
 import com.google.ads.mediation.admob.AdMobAdapter
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdSize
@@ -44,6 +45,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
+import kotlin.math.abs
 
 /** ANCHORED size + request sizes, collapsible extras, anchorConfig, AudienzzAnchoredBannerView. */
 @RunWith(RobolectricTestRunner::class)
@@ -494,6 +496,140 @@ class AnchoredBannerTest {
         val cfg = config(anchorConfig = """{"collapsible":true,"collapsibleMaxPerSession":"x"}""")
         assertEquals(611, cfg.id)
         assertNull(cfg.anchorConfig?.collapsibleMaxPerSession)
+    }
+
+    // endregion
+
+    // region closeDuration / show triggers
+
+    private fun closeVia(a: AudienzzAnchoredBannerView) {
+        a.close()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+    }
+
+    private fun prefs() = activity.applicationContext
+        .getSharedPreferences("org.audienzz.mobile.anchor", android.content.Context.MODE_PRIVATE)
+
+    @Test fun `duration parsing`() {
+        assertEquals(1800L, AudienzzAnchoredBannerView.parseDuration("30m"))
+        assertEquals(86400L, AudienzzAnchoredBannerView.parseDuration("24h"))
+        assertEquals(604800L, AudienzzAnchoredBannerView.parseDuration("7D"))
+        assertNull(AudienzzAnchoredBannerView.parseDuration("soon"))
+        assertNull(AudienzzAnchoredBannerView.parseDuration("0h"))
+        assertNull(AudienzzAnchoredBannerView.parseDuration("h"))
+    }
+
+    @Test fun `anchorConfig triggers and closeDuration are decoded leniently`() {
+        val c = config(anchorConfig = """{"closeDuration":"7d","showAfterScrollPoints":300,
+            "showAfterSeconds":1.5}""").anchorConfig!!
+        assertEquals("7d", c.closeDuration)
+        assertEquals(300.0, c.showAfterScrollPoints!!, 0.0)
+        assertEquals(1.5, c.showAfterSeconds!!, 0.0)
+        val bad = config(anchorConfig = """{"position":"TOP","showAfterSeconds":"later"}""")
+        assertEquals(611, bad.id)
+        assertNull(bad.anchorConfig?.showAfterSeconds)
+    }
+
+    @Test fun `PAGE close shows again on the next attach`() {
+        val remote = """{"control":"CLOSE","closeDuration":"PAGE"}"""
+        val a = attached(cfg = config(anchorConfig = remote))
+        assertEquals(AudienzzAnchoredBannerView.CloseDuration.PAGE, a.closeDuration)
+        closeVia(a)
+        assertNull(a.parent)
+        assertFalse(a.isClosedForSession)
+        a.attach(activity)
+        idle()
+        assertNotNull(a.parent)
+    }
+
+    @Test fun `timed close is persisted and survives a new view`() {
+        val a = attached(cfg = config(anchorConfig = """{"control":"CLOSE","closeDuration":"24h"}"""))
+        closeVia(a)
+        val until = prefs().getLong("au_anchor_closed_until_611", 0L)
+        val expected = System.currentTimeMillis() + 86_400_000L
+        assertTrue(abs(until - expected) < 60_000L)
+        // A fresh view (as after an app restart) stays hidden.
+        val b = newAnchor()
+        assertTrue(b.isClosedForSession)
+        b.attach(activity)
+        idle()
+        assertNull(b.parent)
+        AudienzzAnchoredBannerView.resetClosedForSession()
+        assertFalse(b.isClosedForSession)
+    }
+
+    @Test fun `app closeDuration wins over the backend`() {
+        val remote = """{"control":"CLOSE","closeDuration":"7d"}"""
+        val a = attached(cfg = config(anchorConfig = remote)) {
+            it.closeDuration = AudienzzAnchoredBannerView.CloseDuration.PAGE
+        }
+        assertEquals(AudienzzAnchoredBannerView.CloseDuration.PAGE, a.closeDuration)
+        closeVia(a)
+        assertFalse(a.isClosedForSession)
+    }
+
+    private fun addScrollView(): ScrollView {
+        val scroll = ScrollView(activity)
+        // ScrollView measures its child UNSPECIFIED, so the height comes from the minimum.
+        scroll.addView(View(activity).apply { minimumHeight = 10_000 })
+        content.addView(scroll, FrameLayout.LayoutParams(1080, 2000))
+        idle()
+        content.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(2000, View.MeasureSpec.EXACTLY),
+        )
+        content.layout(0, 0, 1080, 2000)
+        return scroll
+    }
+
+    /** Scrolls and lets the view tree report it (Robolectric does not draw). */
+    private fun scrollTo(scroll: ScrollView, y: Int) {
+        scroll.scrollTo(0, y)
+        // On a device the draw pass dispatches this; ViewTreeObserver's method is hidden API.
+        android.view.ViewTreeObserver::class.java.getDeclaredMethod("dispatchOnScrollChanged")
+            .apply { isAccessible = true }
+            .invoke(scroll.viewTreeObserver)
+        idle()
+    }
+
+    @Test fun `scroll trigger waits for the scroll distance`() {
+        val scroll = addScrollView()
+        val a = attached(cfg = config(anchorConfig = """{"showAfterScrollPoints":300}"""))
+        assertNull("hidden until the user scrolls", a.parent)
+        assertTrue(a.isWaitingForTrigger)
+        scrollTo(scroll, dp(100))
+        assertNull(a.parent)
+        scrollTo(scroll, dp(320))
+        assertNotNull(a.parent)
+        assertFalse(a.isWaitingForTrigger)
+    }
+
+    @Test fun `scroll trigger without a scroll view shows immediately`() {
+        val a = attached(cfg = config(anchorConfig = """{"showAfterScrollPoints":300}"""))
+        assertNotNull(a.parent)
+        assertFalse(a.isWaitingForTrigger)
+    }
+
+    @Test fun `app trigger values win over the backend`() {
+        val a = attached(cfg = config(anchorConfig = """{"showAfterSeconds":5}""")) {
+            it.showAfterSeconds = 0.0
+        }
+        assertNotNull(a.parent)
+    }
+
+    @Test fun `delay trigger shows after the delay`() {
+        val a = attached(cfg = config(anchorConfig = """{"showAfterSeconds":0.2}"""))
+        assertNull(a.parent)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
+        assertNotNull(a.parent)
+    }
+
+    @Test fun `detach cancels a pending trigger`() {
+        val a = attached(cfg = config(anchorConfig = """{"showAfterSeconds":0.2}"""))
+        a.detach()
+        assertFalse(a.isWaitingForTrigger)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
+        assertNull(a.parent)
     }
 
     // endregion

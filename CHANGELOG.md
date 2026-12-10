@@ -5,6 +5,16 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- **Anchor close duration and show triggers.** `AudienzzAnchoredBannerView` reads three new
+  `anchorConfig` fields (app values on the view win): `closeDuration` (`SESSION` default, `PAGE` =
+  shows again on the next attach, or `<n>m` / `<n>h` / `<n>d`, persisted in SharedPreferences and
+  surviving app restarts), `showAfterScrollPoints` (dp scrolled in the largest vertically scrollable
+  view the SDK finds in the host, or `triggerScrollView`) and `showAfterSeconds`. With a show
+  condition the anchor neither lays out nor loads until the first condition is met; a scroll
+  condition without a scroll view (and no delay) shows at once, and `detach()` cancels a pending
+  trigger. New API: `closeDuration` / `CloseDuration`, `closeDurationSeconds`, `showAfterScrollDp`,
+  `showAfterSeconds`, `triggerScrollView`, `isWaitingForTrigger`; `resetClosedForSession()` also
+  clears timed closes.
 - **Lazy loading honours the prefetch distance again.** The prefetch check cut the margin down to
   the bounds of every view around the ad, so a wrapper the size of the slot (the SDK's own banner
   views, the React Native host view, a list cell) reduced it to zero: banners only started loading
