@@ -50,6 +50,8 @@ import kotlin.math.max
  * demand source ([ControlStyle.COLLAPSE]; refresh paused while collapsed) or closes it for the rest
  * of the app session ([ControlStyle.CLOSE]). Google's own collapse chevron only exists for
  * collapsible Google creatives, so with [collapsible] on, a COLLAPSE tab is not shown.
+ * [collapsibleMaxPerSession] / [collapsibleMinIntervalSeconds] cap how often the expanded overlay
+ * may open; a capped load is a normal anchor (with the COLLAPSE tab, if set).
  *
  * Until the first ad arrives the slot is reserved; if that first request fails (no fill), the bar,
  * tab and margin go away and touches pass through, so a later refresh can still fill it. Banners
@@ -131,6 +133,42 @@ class AudienzzAnchoredBannerView(
         }
     private var collapsibleSetByApp = false
 
+    /**
+     * Frequency cap for the expanded state of [collapsible]: at most this many expanded Google
+     * collapsible ads per ad config and app session. Once reached, the anchor asks for a normal
+     * (non-collapsible) anchored banner. 0 = no cap.
+     */
+    var collapsibleMaxPerSession: Int = 0
+        set(value) {
+            field = value
+            maxPerSessionSetByApp = true
+        }
+    private var maxPerSessionSetByApp = false
+
+    /**
+     * Minimum time between two expanded collapsible ads of this ad config, in seconds. Until it has
+     * passed, the anchor asks for a normal anchored banner. 0 = no minimum.
+     */
+    var collapsibleMinIntervalSeconds: Int = 0
+        set(value) {
+            field = value
+            minIntervalSetByApp = true
+        }
+    private var minIntervalSetByApp = false
+
+    /**
+     * true while the current load asks Google for a collapsible banner ([collapsible] on and the
+     * frequency cap allows it).
+     */
+    var requestsCollapsible = false
+        private set
+
+    /**
+     * The current load asked for a collapsible banner and no collapsible ad has filled it yet; the
+     * first one that does counts against the cap.
+     */
+    private var collapsibleExpansionPending = false
+
     var controlStyle: ControlStyle = ControlStyle.COLLAPSE
         set(value) {
             field = value
@@ -197,6 +235,7 @@ class AudienzzAnchoredBannerView(
     internal var bannerFactory: (Context, String) -> AudienzzRemoteBannerView =
         { ctx, id -> AudienzzRemoteBannerView(ctx, id) }
     internal var configDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+    internal var isCollapsibleFill: (AudienzzRemoteBannerView) -> Boolean = { it.isCollapsible }
 
     private val density = resources.displayMetrics.density
     private fun dp(value: Int) = (value * density + 0.5f).toInt()
@@ -223,6 +262,12 @@ class AudienzzAnchoredBannerView(
             hasFill = true
             adContainer.minimumHeight = 0
             setEmpty(false)
+            // Google expands a collapsible ad once per request id: count the first collapsible fill.
+            val b = banner
+            if (collapsibleExpansionPending && b != null && isCollapsibleFill(b)) {
+                collapsibleExpansionPending = false
+                CollapsibleCap.record(adConfigId)
+            }
             adListener?.onAdLoaded()
         }
 
@@ -387,7 +432,7 @@ class AudienzzAnchoredBannerView(
 
     /** The control actually shown (see [ControlStyle.COLLAPSE]). */
     private val effectiveControl: ControlStyle
-        get() = if (controlStyle == ControlStyle.COLLAPSE && collapsible) {
+        get() = if (controlStyle == ControlStyle.COLLAPSE && requestsCollapsible) {
             ControlStyle.NONE
         } else {
             controlStyle
@@ -396,6 +441,7 @@ class AudienzzAnchoredBannerView(
     private fun start(host: FrameLayout, config: RemoteAdUnitConfig) {
         started = true
         applyRemoteAnchorConfig(config.anchorConfig)
+        updateCollapsibleRequest()
         buildLayout()
         applyAppearance()
         updateTab()
@@ -447,7 +493,7 @@ class AudienzzAnchoredBannerView(
     private fun loadBanner(width: Int) {
         if (!started) return
         val b = bannerFactory(context, adConfigId)
-        b.collapsiblePlacement = if (collapsible) {
+        b.collapsiblePlacement = if (requestsCollapsible) {
             if (position == Position.BOTTOM) "bottom" else "top"
         } else {
             null
@@ -475,7 +521,27 @@ class AudienzzAnchoredBannerView(
         banner = null
         hasFill = false
         setEmpty(false)
+        // The new banner gets a new collapsible request id, i.e. may expand again: ask the cap.
+        updateCollapsibleRequest()
+        updateTab()
+        updateInset()
         loadBanner(host?.width ?: width)
+    }
+
+    /**
+     * Decides whether the next banner asks for a collapsible ad. Runs before every banner with a
+     * new `collapsible_request_id` (attach, width change); refreshes keep the decision.
+     */
+    private fun updateCollapsibleRequest() {
+        requestsCollapsible = collapsible && CollapsibleCap.allows(
+            adConfigId,
+            collapsibleMaxPerSession,
+            collapsibleMinIntervalSeconds,
+        )
+        collapsibleExpansionPending = requestsCollapsible
+        if (collapsible && !requestsCollapsible) {
+            Log.d(TAG, "$adConfigId: collapsible capped, normal anchor")
+        }
     }
 
     private fun onTabTapped() {
@@ -503,6 +569,14 @@ class AudienzzAnchoredBannerView(
         if (!collapsibleSetByApp && remote.collapsible != null) {
             collapsible = remote.collapsible
             collapsibleSetByApp = false
+        }
+        if (!maxPerSessionSetByApp && remote.collapsibleMaxPerSession != null) {
+            collapsibleMaxPerSession = max(0, remote.collapsibleMaxPerSession)
+            maxPerSessionSetByApp = false
+        }
+        if (!minIntervalSetByApp && remote.collapsibleMinIntervalSeconds != null) {
+            collapsibleMinIntervalSeconds = max(0, remote.collapsibleMinIntervalSeconds)
+            minIntervalSetByApp = false
         }
         remote.colors?.let { colors ->
             fun pair(p: RemoteAnchorConfig.ColorPair?) = AnchorColor.fromHex(p?.light, p?.dark)
@@ -677,6 +751,10 @@ class AudienzzAnchoredBannerView(
         @JvmStatic
         fun resetClosedForSession() = closedAdConfigIds.clear()
 
+        /** Forgets the expanded collapsible ads counted in this app session (all ad configs). */
+        @JvmStatic
+        fun resetCollapsibleCapForSession() = CollapsibleCap.reset()
+
         /** `#RGB`, `#RRGGBB` or `#RRGGBBAA` (`#` optional) to an ARGB int; null if invalid. */
         @JvmStatic
         fun parseHex(hex: String?): Int? {
@@ -692,5 +770,40 @@ class AudienzzAnchoredBannerView(
                 ((v shr 8) and 0xFF).toInt(),
             )
         }
+    }
+}
+
+/**
+ * Expanded Google collapsible anchors per ad config in this app session. Memory only: nothing is
+ * written to the device, the count starts over with the next app launch.
+ */
+internal object CollapsibleCap {
+    private class Entry(var count: Int = 0, var lastMillis: Long = 0)
+
+    private val entries = mutableMapOf<String, Entry>()
+
+    /** Clock in ms (seam for tests). */
+    @Volatile
+    var now: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+
+    @Synchronized
+    fun allows(adConfigId: String, maxPerSession: Int, minIntervalSeconds: Int): Boolean {
+        val entry = entries[adConfigId] ?: return true
+        if (maxPerSession > 0 && entry.count >= maxPerSession) return false
+        if (minIntervalSeconds > 0 && now() - entry.lastMillis < minIntervalSeconds * 1000L) return false
+        return true
+    }
+
+    @Synchronized
+    fun record(adConfigId: String) {
+        val entry = entries.getOrPut(adConfigId) { Entry() }
+        entry.count += 1
+        entry.lastMillis = now()
+    }
+
+    @Synchronized
+    fun reset() {
+        entries.clear()
+        now = { android.os.SystemClock.elapsedRealtime() }
     }
 }

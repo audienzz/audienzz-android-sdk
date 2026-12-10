@@ -316,6 +316,10 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
      */
     fun getAdSize(): AdSize? = adView?.adSize
 
+    /** Whether the last loaded ad is a Google collapsible banner (see [collapsiblePlacement]). */
+    val isCollapsible: Boolean
+        get() = adView?.isCollapsible == true
+
     private fun loadBannerInternal() {
         scope.launch {
             try {

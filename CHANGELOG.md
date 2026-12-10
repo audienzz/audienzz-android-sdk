@@ -41,6 +41,15 @@ adheres to [Semantic Versioning](https://semver.org/).
   mediation-excluded list (the list htag uses, refreshed every 30 minutes) now adds `au_mediationExcl=1` to
   the GAM request, for a sponsorship line item to serve. Banners through `AudienzzAdViewHandler`. Needs the `au_mediationExcl` key and the line
   item in GAM; until then the key has no effect. See `docs/ad-request-targeting.md`.
+- **Anchor ads: frequency cap for the collapsible overlay.** Google opens a collapsible anchor
+  expanded over the content once per load, so every new screen expanded it again.
+  `AudienzzAnchoredBannerView.collapsibleMaxPerSession` (expanded ads per ad config and app session)
+  and `collapsibleMinIntervalSeconds` (time between two of them) cap that; a capped load asks for a
+  normal anchored banner and shows the collapse tab, if set. Backend:
+  `anchorConfig.collapsibleMaxPerSession` / `collapsibleMinIntervalSeconds`; app values win; `0` /
+  missing = no cap. Only a collapsible ad that filled counts (`AdView.isCollapsible`, now also
+  `AudienzzRemoteBannerView.isCollapsible`). Counted in memory only, nothing stored on the device.
+  New: `requestsCollapsible`, `resetCollapsibleCapForSession()`.
 - **Anchor ads: `AudienzzAnchoredBannerView`.** A remote-config banner docked to the bottom (or top)
   edge of a screen, the Android counterpart of iOS `AUAnchoredBannerView`. `attach(activity)` (or
   `attach(host, content)`) adds it to the host `FrameLayout` and grows the content's bottom (top)

@@ -98,6 +98,12 @@ data class RemoteAnchorConfig(
     val control: String? = null,
     @SerialName("collapsible")
     val collapsible: Boolean? = null,
+    /** Expanded collapsible ads per ad config and app session; null/0 = no cap. */
+    @SerialName("collapsibleMaxPerSession")
+    val collapsibleMaxPerSession: Int? = null,
+    /** Minimum seconds between two expanded collapsible ads; null/0 = no minimum. */
+    @SerialName("collapsibleMinIntervalSeconds")
+    val collapsibleMinIntervalSeconds: Int? = null,
     @SerialName("colors")
     val colors: Colors? = null,
 ) {

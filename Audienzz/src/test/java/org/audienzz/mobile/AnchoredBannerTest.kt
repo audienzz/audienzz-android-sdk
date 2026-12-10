@@ -69,6 +69,7 @@ class AnchoredBannerTest {
     @After fun cleanup() {
         anchor?.detach()
         AudienzzAnchoredBannerView.resetClosedForSession()
+        AudienzzAnchoredBannerView.resetCollapsibleCapForSession()
         unmockkAll()
     }
 
@@ -395,6 +396,105 @@ class AnchoredBannerTest {
     }
 
     private fun obtainTouch() = android.view.MotionEvent.obtain(0, 0, 0, 10f, 10f, 0)
+
+    // endregion
+
+    // region Collapsible frequency cap
+
+    private fun collapsibleAnchor(
+        max: Int = 0,
+        interval: Int = 0,
+        fillIsCollapsible: Boolean = true,
+        cfg: RemoteAdUnitConfig = config(),
+    ) = attached(cfg) {
+        it.collapsible = true
+        it.collapsibleMaxPerSession = max
+        it.collapsibleMinIntervalSeconds = interval
+        it.isCollapsibleFill = { fillIsCollapsible }
+    }
+
+    private fun fill(a: AudienzzAnchoredBannerView) = a.listenerForTesting.onAdLoaded()
+
+    private fun reattach(a: AudienzzAnchoredBannerView) {
+        a.attach(activity)
+        idle()
+    }
+
+    @Test fun `without a cap every load asks for collapsible`() {
+        val a = collapsibleAnchor()
+        repeat(3) { fill(a); reattach(a) }
+        assertTrue(a.requestsCollapsible)
+        assertEquals("bottom", a.banner?.collapsiblePlacement)
+    }
+
+    @Test fun `max per session turns later loads into a normal anchor`() {
+        val a = collapsibleAnchor(max = 1)
+        assertTrue(a.requestsCollapsible)
+        assertEquals("bottom", a.banner?.collapsiblePlacement)
+        assertEquals(reserved, contentMargin)   // Google's chevron, not our tab
+        fill(a)
+        reattach(a)
+        assertFalse(a.requestsCollapsible)
+        assertNull(a.banner?.collapsiblePlacement)
+        assertEquals(View.VISIBLE, a.tabForTesting.visibility)
+        assertEquals(reserved + tab, contentMargin)   // normal anchor with our collapse tab
+    }
+
+    @Test fun `refresh fills of one load count once`() {
+        val a = collapsibleAnchor(max = 2)
+        repeat(3) { fill(a) }
+        reattach(a)
+        assertTrue(a.requestsCollapsible)
+        fill(a)
+        reattach(a)
+        assertFalse(a.requestsCollapsible)
+    }
+
+    @Test fun `a non-collapsible fill does not count`() {
+        val a = collapsibleAnchor(max = 1, fillIsCollapsible = false)
+        fill(a)
+        reattach(a)
+        assertTrue(a.requestsCollapsible)
+    }
+
+    @Test fun `min interval between expansions`() {
+        var now = 1_000_000L
+        CollapsibleCap.now = { now }
+        val a = collapsibleAnchor(interval = 60)
+        fill(a)
+        now += 59_000
+        reattach(a)
+        assertFalse(a.requestsCollapsible)
+        fill(a) // a normal anchor's fill must not restart the interval
+        now += 2_000
+        reattach(a)
+        assertTrue(a.requestsCollapsible)
+    }
+
+    @Test fun `cap is per ad config and resettable`() {
+        CollapsibleCap.record("611")
+        assertFalse(CollapsibleCap.allows("611", 1, 0))
+        assertTrue(CollapsibleCap.allows("612", 1, 0))
+        AudienzzAnchoredBannerView.resetCollapsibleCapForSession()
+        assertTrue(CollapsibleCap.allows("611", 1, 0))
+    }
+
+    @Test fun `remote cap applies, app value wins`() {
+        val remote = """{"collapsible":true,"collapsibleMaxPerSession":2,
+            "collapsibleMinIntervalSeconds":300}"""
+        val cfg = config(anchorConfig = remote)
+        assertEquals(2, cfg.anchorConfig?.collapsibleMaxPerSession)
+        val a = attached(cfg) { it.collapsibleMinIntervalSeconds = 0 }
+        assertTrue(a.requestsCollapsible)
+        assertEquals(2, a.collapsibleMaxPerSession)
+        assertEquals(0, a.collapsibleMinIntervalSeconds)
+    }
+
+    @Test fun `a malformed cap value drops the anchor block, not the ad config`() {
+        val cfg = config(anchorConfig = """{"collapsible":true,"collapsibleMaxPerSession":"x"}""")
+        assertEquals(611, cfg.id)
+        assertNull(cfg.anchorConfig?.collapsibleMaxPerSession)
+    }
 
     // endregion
 }
