@@ -478,6 +478,9 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             prebidPrimarySize?.height ?: sortedGamSizes.first().height,
         ).apply {
             bannerParameters = parameters
+            // Every other Prebid size of the slot, not just the primary one: without these, bidders
+            // were asked for the largest size alone (iOS and the Flutter plugin always sent all).
+            sortedPrebidSizes.drop(1).forEach { addAdditionalSize(it.width, it.height) }
 
             // A missing/null refreshTimeSeconds means no periodic refresh, the same as an explicit 0.
             setAutoRefreshInterval(config.config.refreshTimeSeconds ?: 0)
