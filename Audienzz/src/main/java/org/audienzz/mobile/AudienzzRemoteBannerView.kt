@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.util.AttributeSet
 import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.widget.FrameLayout
 import com.google.ads.mediation.admob.AdMobAdapter
 import com.google.android.gms.ads.AdListener
@@ -22,12 +23,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.audienzz.mobile.addentum.AudienzzAdViewUtils
+import org.audienzz.mobile.api.config.RemoteAdSize
 import org.audienzz.mobile.api.config.RemoteAdUnitConfig
 import org.audienzz.mobile.di.MainComponent
 import org.audienzz.mobile.original.AudienzzAdViewHandler
 import org.audienzz.mobile.slot.SlotDistanceZones
 import org.audienzz.mobile.targeting.SlotTargeting
 import org.audienzz.mobile.util.AudienzzDiagnostics
+import org.audienzz.mobile.util.SizeFitFilter
 import org.audienzz.mobile.util.addDistanceListener
 import org.audienzz.mobile.util.pxToDp
 import java.util.UUID
@@ -340,6 +343,70 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
 
     private fun createAdFromConfig(config: RemoteAdUnitConfig) = createAdFromConfig(config, continuesSlot = false)
 
+    /** The sizes the current banner was built with after the fit filter. */
+    internal var fitSizes: FitResult? = null
+        private set
+
+    /** [breakpoint] and [space] are null with the fit filter off. */
+    internal data class FitResult(
+        val gamSizes: List<RemoteAdSize>,
+        val prebidSizes: List<RemoteAdSize>,
+        val breakpoint: String?,
+        val space: SizeFitFilter.Space?,
+        /** The window size (px) the sizes were fitted to; only a change of it triggers a re-check. */
+        val windowPx: Pair<Int, Int>? = null,
+    )
+
+    /** The configured sizes cut to what fits this slot now (all of them with the filter off). */
+    private fun resolveFit(config: RemoteAdUnitConfig): FitResult {
+        val settings = config.config.fitFilter
+            ?: return FitResult(config.gamConfig.adSizes, config.prebidConfig.adSizes, null, null)
+        val space = measureSpace()
+        return FitResult(
+            gamSizes = SizeFitFilter.filter(config.gamConfig.adSizes, settings, space),
+            prebidSizes = SizeFitFilter.filter(config.prebidConfig.adSizes, settings, space),
+            breakpoint = SizeFitFilter.breakpointValue(space),
+            space = space,
+            windowPx = windowPx(),
+        )
+    }
+
+    private fun windowPx(): Pair<Int, Int> {
+        val root = rootView?.takeIf { isAttachedToWindow }
+        val metrics = resources.displayMetrics
+        return (root?.width?.takeIf { it > 0 } ?: metrics.widthPixels) to
+            (root?.height?.takeIf { it > 0 } ?: metrics.heightPixels)
+    }
+
+    private fun fitChanged(config: RemoteAdUnitConfig, built: FitResult): Boolean {
+        if (built.breakpoint == null) return false
+        // Only a window change (rotation, split screen) counts: a wrap_content slot takes the shown
+        // creative's width, which must not be read as a narrower slot.
+        // Measure again when the window changed, or when this view now has a width of its own:
+        // neither the width the sizes were fitted to (often the screen, measured before layout) nor
+        // the shown creative's width (which a wrap_content slot takes, and which is no narrower slot).
+        val ownDp = resources.pxToDp(width)
+        val creativeDp = adView?.adSize?.width ?: -1
+        val hostWidthChanged = width > 0 && ownDp != creativeDp && ownDp != built.space?.widthDp
+        if (windowPx() == built.windowPx && !hostWidthChanged) return false
+        val now = resolveFit(config)
+        return now.gamSizes != built.gamSizes || now.prebidSizes != built.prebidSizes
+    }
+
+    /**
+     * The slot's width once laid out (this view spans the slot), else its parent's, else the
+     * screen's; the height of the window the app draws in (split screen included), else the screen's.
+     */
+    private fun measureSpace(): SizeFitFilter.Space {
+        val metrics = resources.displayMetrics
+        val widthPx = width.takeIf { it > 0 }
+            ?: (parent as? View)?.width?.takeIf { it > 0 }
+            ?: metrics.widthPixels
+        // Detached (recycled, off-screen page), rootView is the top of this subtree, not the window.
+        val heightPx = rootView?.takeIf { isAttachedToWindow }?.height?.takeIf { it > 0 } ?: metrics.heightPixels
+        return SizeFitFilter.Space(resources.pxToDp(widthPx), resources.pxToDp(heightPx))
+    }
+
     /** [continuesSlot]: a rebuild after a clear, in the same slot (see [scheduleSlotReset]). */
     @Suppress("SpreadOperator")
     private fun createAdFromConfig(config: RemoteAdUnitConfig, continuesSlot: Boolean) {
@@ -356,11 +423,16 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         val gamConfig = config.gamConfig
         val prebidConfig = config.prebidConfig
 
-        val sortedGamSizes = gamConfig.adSizes
+        // Fit filter: only the sizes that fit this slot. From here on every use (request sizes, Prebid
+        // primary size, placeholder height) sees the filtered lists.
+        val fit = resolveFit(config)
+        fitSizes = fit
+
+        val sortedGamSizes = fit.gamSizes
             .sortedByDescending { it.width * it.height }
             .map { AdSize(it.width, it.height) }
 
-        val sortedPrebidSizes = prebidConfig.adSizes
+        val sortedPrebidSizes = fit.prebidSizes
             .sortedByDescending { it.width * it.height }
 
         val prebidPrimarySize = sortedPrebidSizes.firstOrNull()
@@ -370,7 +442,12 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         // load at all, while iOS sent Prebid a 0x0 request that could never fill; both now serve
         // GAM without asking Prebid.
         if (sortedGamSizes.isEmpty()) {
-            Log.e(TAG, "No GAM sizes in remote config for id=$adConfigId")
+            if (fit.breakpoint != null && gamConfig.adSizes.isNotEmpty()) {
+                // Nothing fits: no request at all (the predecessor is already gone above).
+                Log.d(TAG, "No configured size fits ${fit.space} for id=$adConfigId — not requesting")
+            } else {
+                Log.e(TAG, "No GAM sizes in remote config for id=$adConfigId")
+            }
             return
         }
         val headerBidding = prebidPrimarySize != null
@@ -486,7 +563,9 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             setAutoRefreshInterval(config.config.refreshTimeSeconds ?: 0)
         }
 
-        slotTargeting.setRemote(config.targeting)
+        slotTargeting.setRemote(
+            fit.breakpoint?.let { config.targeting + (BREAKPOINT_KEY to setOf(it)) } ?: config.targeting,
+        )
         adUnitLocal.slotTargeting = slotTargeting
         adUnit = adUnitLocal
 
@@ -514,6 +593,13 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             gamRequestBuilder = gamRequestBuilder(),
         ) { request, resultCode ->
             Log.d(TAG, "Ad request prepared, resultCode=${resultCode ?: "unknown"}")
+            // Rotation, split screen or a resized slot can change which sizes fit. Checked before
+            // every Google load (refreshes included); a different size set is built anew instead.
+            if (adViewHandler === handler && fitChanged(config, fit)) {
+                Log.d(TAG, "Fitting sizes changed for id=$adConfigId — rebuilding")
+                post { if (adViewHandler === handler) createAdFromConfig(config) }
+                return@load
+            }
             adViewLocal.loadAd(request)
         }
         handler.enableSmartRefresh()
@@ -699,6 +785,9 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
     companion object {
         private const val TAG = "AudienzzRemoteConfigBannerView"
         private const val DEFAULT_PREFETCH_DISTANCE_DP = 0
+
+        /** Key-value with the slot width (dp, rounded down to 10) when the fit filter is on. */
+        internal const val BREAKPOINT_KEY = "au_bp"
 
         /** Return distance 0: how long the slot must stay in view before it refreshes. */
         internal const val RETURN_VISIBLE_DWELL_MS = 1_000L

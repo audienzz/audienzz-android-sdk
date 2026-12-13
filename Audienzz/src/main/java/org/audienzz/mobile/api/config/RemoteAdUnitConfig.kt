@@ -177,7 +177,27 @@ data class RemoteConfig(
      */
     @SerialName("refreshOnReturnDistanceDp")
     private val refreshOnReturnDistanceDpJson: JsonElement? = null,
+    /**
+     * Fit filter: keep only the sizes that fit the slot (see `SizeFitFilter`). The backend sends the
+     * block only when it is on. Read leniently (see [fitFilter]).
+     */
+    @SerialName("fitFilter")
+    private val fitFilterJson: JsonElement? = null,
 ) {
+    /**
+     * The fit filter, or null (off: all configured sizes are requested) when absent or not an
+     * object. A ratio outside its range or not a number is dropped, which turns that one check off.
+     */
+    val fitFilter: RemoteFitFilter?
+        get() {
+            val obj = fitFilterJson as? JsonObject ?: return null
+            fun ratio(key: String) = (obj[key] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull
+            return RemoteFitFilter(
+                maxHeightRatio = ratio("maxHeightRatio")?.takeIf { it > 0 && it <= 1 },
+                minWidthRatio = ratio("minWidthRatio")?.takeIf { it >= 0 && it < 1 },
+            )
+        }
+
     /**
      * true only for a JSON boolean `true`. Off (absent, or any other value), a gallery ad is kept
      * across leaving and returning to its screen.
@@ -305,6 +325,16 @@ data class RemotePrebidConfig(
             number.takeIf { it == Math.rint(it) && kotlin.math.abs(it) <= Int.MAX_VALUE }?.toInt()
         }
 }
+
+/**
+ * Ad config `config.fitFilter`. [maxHeightRatio]: a size is kept only if its height is at most this
+ * share of the viewport height. [minWidthRatio]: sizes narrower than this share of the slot width
+ * are dropped, as long as a wider one remains.
+ */
+data class RemoteFitFilter(
+    val maxHeightRatio: Double?,
+    val minWidthRatio: Double?,
+)
 
 data class RemoteAdSize(
     val width: Int,
