@@ -83,6 +83,13 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
      */
     internal var galleryMode = false
 
+    /**
+     * Set by [AudienzzAnchoredBannerView] before [loadAd] in inline mode: load at once whatever
+     * the ad config's `lazyLoad` says (the slot is 0 high until its first ad, so the viewport gate
+     * would never let it load).
+     */
+    internal var loadsEagerly = false
+
     // Delivery settings. Lazy loading and the prefetch margin are backend-driven only: the ad
     // config's `lazyLoad` and `prefetchDistanceDp`, else the SDK defaults. There is deliberately no
     // publisher override, so one placement behaves the same in every app and on every platform.
@@ -321,6 +328,10 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
      * its width/height are negative sentinels, so read this view's measured size instead.
      */
     fun getAdSize(): AdSize? = adView?.adSize
+
+    /** Whether the last loaded ad is a Google collapsible banner (see [collapsiblePlacement]). */
+    val isCollapsible: Boolean
+        get() = adView?.isCollapsible == true
 
     private fun loadBannerInternal() {
         scope.launch {
@@ -718,7 +729,7 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         // handler can issue its first request.
         applyPendingPublisherState(handler)
         handler.load(
-            withLazyLoading = !galleryMode && resolveLazyLoad(config),
+            withLazyLoading = !galleryMode && !loadsEagerly && resolveLazyLoad(config),
             prefetchMarginDp = resolvePrefetchMarginDp(config),
             gamRequestBuilder = gamRequestBuilder(),
         ) { request, resultCode ->

@@ -22,7 +22,10 @@ import java.util.EnumSet
  *
  * Validation (mirrored exactly by iOS and pinned by the same table in both test suites):
  * - `format` must be exactly `banner`, `video` or `bannerAndVideo`; anything else, including a
- *   missing or non-string value, is `bannerAndVideo`.
+ *   missing or non-string value, is `banner`. Banner is the default because an interstitial's bid
+ *   is rendered by a GAM display creative (Prebid Universal Creative), which cannot play a video
+ *   bid: asking for video by default only produced blank interstitials and kept bidders such as
+ *   Xandr from bidding banner. Video is opt-in per ad config.
  * - `apis` keeps, in backend order and without duplicates, only the frameworks the renderer
  *   supports ([3, 5, 6, 7]: MRAID 1, MRAID 2, MRAID 3, OMID 1). If nothing usable is left — the key
  *   is missing, not an array, empty, or holds only unsupported or non-integer values — it is the
@@ -80,7 +83,7 @@ internal data class InterstitialCapabilities(val format: Format, val apis: List<
         /** The same, as the OpenRTB ids the backend uses: [3, 5, 6, 7]. */
         val SUPPORTED_APIS: List<Int> = RENDERER_APIS.map { it.value }
 
-        val DEFAULT = InterstitialCapabilities(Format.BANNER_AND_VIDEO, SUPPORTED_APIS)
+        val DEFAULT = InterstitialCapabilities(Format.BANNER, SUPPORTED_APIS)
 
         fun resolve(format: String?, apis: List<Int>?): InterstitialCapabilities {
             val resolvedFormat = Format.values().firstOrNull { it.wire == format } ?: DEFAULT.format
