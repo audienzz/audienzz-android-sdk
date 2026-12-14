@@ -347,7 +347,10 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
     internal var fitSizes: FitResult? = null
         private set
 
-    /** [breakpoint] and [space] are null with the fit filter off. */
+    /**
+     * [space] is null with both the fit filter and the size mapping off; [breakpoint] then too (and
+     * when nothing could be measured). [ruleMinWidthDp]: the matched size-mapping rule, null for none.
+     */
     internal data class FitResult(
         val gamSizes: List<RemoteAdSize>,
         val prebidSizes: List<RemoteAdSize>,
@@ -355,19 +358,30 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         val space: SizeFitFilter.Space?,
         /** The window size (px) the sizes were fitted to; only a change of it triggers a re-check. */
         val windowPx: Pair<Int, Int>? = null,
+        val ruleMinWidthDp: Int? = null,
     )
 
-    /** The configured sizes cut to what fits this slot now (all of them with the filter off). */
+    /**
+     * The sizes for this slot now: the matching `sizeMapping` rule's lists (else the top-level
+     * ones), then cut by the fit filter. All configured sizes with both off.
+     */
     private fun resolveFit(config: RemoteAdUnitConfig): FitResult {
         val settings = config.config.fitFilter
-            ?: return FitResult(config.gamConfig.adSizes, config.prebidConfig.adSizes, null, null)
+        val rules = config.config.sizeMapping
+        if (settings == null && rules.isEmpty()) {
+            return FitResult(config.gamConfig.adSizes, config.prebidConfig.adSizes, null, null)
+        }
         val space = measureSpace()
+        val rule = SizeFitFilter.selectRule(rules, space)
+        val gam = rule?.gamSizes ?: config.gamConfig.adSizes
+        val prebid = rule?.prebidSizes ?: config.prebidConfig.adSizes
         return FitResult(
-            gamSizes = SizeFitFilter.filter(config.gamConfig.adSizes, settings, space),
-            prebidSizes = SizeFitFilter.filter(config.prebidConfig.adSizes, settings, space),
-            breakpoint = SizeFitFilter.breakpointValue(space),
+            gamSizes = SizeFitFilter.filter(gam, settings, space),
+            prebidSizes = SizeFitFilter.filter(prebid, settings, space),
+            breakpoint = space.takeIf { it.widthDp > 0 }?.let(SizeFitFilter::breakpointValue),
             space = space,
             windowPx = windowPx(),
+            ruleMinWidthDp = rule?.minWidthDp,
         )
     }
 
@@ -379,7 +393,7 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
     }
 
     private fun fitChanged(config: RemoteAdUnitConfig, built: FitResult): Boolean {
-        if (built.breakpoint == null) return false
+        if (built.space == null) return false
         // Only a window change (rotation, split screen) counts: a wrap_content slot takes the shown
         // creative's width, which must not be read as a narrower slot.
         // Measure again when the window changed, or when this view now has a width of its own:
@@ -390,7 +404,8 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         val hostWidthChanged = width > 0 && ownDp != creativeDp && ownDp != built.space?.widthDp
         if (windowPx() == built.windowPx && !hostWidthChanged) return false
         val now = resolveFit(config)
-        return now.gamSizes != built.gamSizes || now.prebidSizes != built.prebidSizes
+        return now.ruleMinWidthDp != built.ruleMinWidthDp ||
+            now.gamSizes != built.gamSizes || now.prebidSizes != built.prebidSizes
     }
 
     /**
@@ -423,7 +438,7 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         val gamConfig = config.gamConfig
         val prebidConfig = config.prebidConfig
 
-        // Fit filter: only the sizes that fit this slot. From here on every use (request sizes, Prebid
+        // Size mapping, then fit filter: only the sizes for (and fitting) this slot. From here on every use (request sizes, Prebid
         // primary size, placeholder height) sees the filtered lists.
         val fit = resolveFit(config)
         fitSizes = fit
@@ -442,7 +457,10 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         // load at all, while iOS sent Prebid a 0x0 request that could never fill; both now serve
         // GAM without asking Prebid.
         if (sortedGamSizes.isEmpty()) {
-            if (fit.breakpoint != null && gamConfig.adSizes.isNotEmpty()) {
+            if (fit.ruleMinWidthDp != null) {
+                // The matched size-mapping rule has no GAM size left: no request at all.
+                Log.d(TAG, "No GAM size for rule ${fit.ruleMinWidthDp} at ${fit.space} for id=$adConfigId — not requesting")
+            } else if (fit.space != null && gamConfig.adSizes.isNotEmpty()) {
                 // Nothing fits: no request at all (the predecessor is already gone above).
                 Log.d(TAG, "No configured size fits ${fit.space} for id=$adConfigId — not requesting")
             } else {
@@ -564,7 +582,11 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         }
 
         slotTargeting.setRemote(
-            fit.breakpoint?.let { config.targeting + (BREAKPOINT_KEY to setOf(it)) } ?: config.targeting,
+            config.targeting +
+                listOfNotNull(
+                    fit.breakpoint?.let { BREAKPOINT_KEY to setOf(it) },
+                    fit.ruleMinWidthDp?.let { SIZE_MAPPING_KEY to setOf(it.toString()) },
+                ),
         )
         adUnitLocal.slotTargeting = slotTargeting
         adUnit = adUnitLocal
@@ -788,6 +810,9 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
 
         /** Key-value with the slot width (dp, rounded down to 10) when the fit filter is on. */
         internal const val BREAKPOINT_KEY = "au_bp"
+
+        /** Key-value with the matched size-mapping rule's `minWidthDp`, sent only when one matched. */
+        internal const val SIZE_MAPPING_KEY = "au_sm"
 
         /** Return distance 0: how long the slot must stay in view before it refreshes. */
         internal const val RETURN_VISIBLE_DWELL_MS = 1_000L

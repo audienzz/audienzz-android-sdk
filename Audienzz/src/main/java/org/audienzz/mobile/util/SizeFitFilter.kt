@@ -2,6 +2,7 @@ package org.audienzz.mobile.util
 
 import org.audienzz.mobile.api.config.RemoteAdSize
 import org.audienzz.mobile.api.config.RemoteFitFilter
+import org.audienzz.mobile.api.config.RemoteSizeRule
 
 /**
  * Keeps only the configured ad sizes that fit the space a slot actually has (ad config
@@ -32,6 +33,17 @@ internal object SizeFitFilter {
         val wideEnough = fitting.filter { it.width >= minWidth * space.widthDp }
         return wideEnough.ifEmpty { fitting }
     }
+
+    /**
+     * The `config.sizeMapping` rule for this space: the first, by `minWidthDp` descending, with
+     * `minWidthDp <= slot width` and no `minHeightDp` or `minHeightDp <= window height`. null when
+     * none matches (the top-level lists apply). Same rules as iOS.
+     */
+    fun selectRule(rules: List<RemoteSizeRule>, space: Space): RemoteSizeRule? =
+        rules.sortedByDescending { it.minWidthDp }.firstOrNull { rule ->
+            space.widthDp >= rule.minWidthDp &&
+                (rule.minHeightDp == null || space.viewportHeightDp >= rule.minHeightDp)
+        }
 
     /**
      * The `au_bp` key-value: the slot width rounded down to 10 dp, so reports can be split by the

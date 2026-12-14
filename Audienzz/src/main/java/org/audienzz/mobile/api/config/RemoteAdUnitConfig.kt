@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -183,7 +184,42 @@ data class RemoteConfig(
      */
     @SerialName("fitFilter")
     private val fitFilterJson: JsonElement? = null,
+    /**
+     * Size mapping: per slot width (and optionally window height) its own GAM and Prebid sizes,
+     * chosen before the fit filter (see `SizeFitFilter.selectRule`). Banners only; absent or empty is
+     * off. Read leniently (see [sizeMapping]).
+     */
+    @SerialName("sizeMapping")
+    private val sizeMappingJson: JsonElement? = null,
 ) {
+    /**
+     * The size mapping rules, sorted by [RemoteSizeRule.minWidthDp] descending (the order received
+     * is not trusted). Empty (off) when absent or not an array. A rule is dropped when its
+     * `minWidthDp` is not a non-negative whole number or neither list holds a valid size; a size
+     * that is not `WxH` with both numbers > 0 is dropped from its list. A rule whose `minHeightDp`
+     * is present (not null) but not a whole number > 0 is dropped too.
+     */
+    val sizeMapping: List<RemoteSizeRule>
+        get() {
+            val array = sizeMappingJson as? JsonArray ?: return emptyList()
+            return array.mapNotNull { item ->
+                val obj = item as? JsonObject ?: return@mapNotNull null
+                val minWidth = obj["minWidthDp"].nonNegativeWholeNumber() ?: return@mapNotNull null
+                // An explicit null is absent; any other value must be a whole number > 0.
+                val minHeightJson = obj["minHeightDp"]?.takeUnless { it is JsonNull }
+                val minHeight = if (minHeightJson == null) {
+                    null
+                } else {
+                    minHeightJson.nonNegativeWholeNumber()?.takeIf { it > 0 } ?: return@mapNotNull null
+                }
+                val gam = obj["googleAdSizes"].lenientSizes()
+                val prebid = obj["prebidAdSizes"].lenientSizes()
+                if (gam.isEmpty() && prebid.isEmpty()) return@mapNotNull null
+                RemoteSizeRule(minWidth, minHeight, gam, prebid)
+            }.sortedByDescending { it.minWidthDp }
+        }
+
+
     /**
      * The fit filter, or null (off: all configured sizes are requested) when absent or not an
      * object. A ratio outside its range or not a number is dropped, which turns that one check off.
@@ -226,6 +262,18 @@ data class RemoteConfig(
     val refreshOnReturnDistanceDp: Int?
         get() = refreshOnReturnDistanceDpJson.nonNegativeWholeNumber()
 }
+
+private val SIZE_PATTERN = Regex("""^(\d+)x(\d+)$""")
+
+/** The `"WxH"` strings of a JSON array with both numbers > 0; anything else is skipped. */
+private fun JsonElement?.lenientSizes(): List<RemoteAdSize> =
+    (this as? JsonArray).orEmpty().mapNotNull { item ->
+        val text = (item as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return@mapNotNull null
+        val match = SIZE_PATTERN.matchEntire(text) ?: return@mapNotNull null
+        val w = match.groupValues[1].toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+        val h = match.groupValues[2].toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+        RemoteAdSize(w, h)
+    }
 
 /** A JSON number that is a non-negative whole number fitting an Int, else null. */
 private fun JsonElement?.nonNegativeWholeNumber(): Int? {
@@ -334,6 +382,18 @@ data class RemotePrebidConfig(
 data class RemoteFitFilter(
     val maxHeightRatio: Double?,
     val minWidthRatio: Double?,
+)
+
+/**
+ * One `config.sizeMapping` rule: applies when the slot is at least [minWidthDp] wide and, with
+ * [minHeightDp], the window at least that tall. Its lists replace the top-level ones; an empty list
+ * means none of that kind for this request.
+ */
+data class RemoteSizeRule(
+    val minWidthDp: Int,
+    val minHeightDp: Int?,
+    val gamSizes: List<RemoteAdSize>,
+    val prebidSizes: List<RemoteAdSize>,
 )
 
 data class RemoteAdSize(
