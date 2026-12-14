@@ -76,6 +76,16 @@ Universal Creative) then serves it above AdX. All `hb_*` keys are left as Prebid
 - Banners through `AudienzzAdViewHandler` only (remote banners, gallery ads and the bridges use
   it). Interstitials, rewarded and multiformat ad units do not send it.
 
+## `au_bp` and `au_sm` (sizes per slot)
+
+Remote-config banners whose ad config has `config.fitFilter` or `config.sizeMapping` send:
+- `au_bp`: the slot width in dp/pt, rounded down to 10;
+- `au_sm`: the `minWidthDp` of the matched size-mapping rule, only when a rule matched.
+
+Both go to GAM and Prebid. Like `au_sdk`, they are the SDK's own keys: a value under these names
+from the ad config's `targeting` or from the publisher is never sent to GAM. It is not sent to Prebid
+either while a block is on. See `docs/ad-sizes-per-slot.md`.
+
 ## Publisher key-values and the SDK's, side by side
 
 The SDK preserves publisher key-values outside its reserved names, and a publisher can never remove or override the
@@ -90,7 +100,7 @@ Every auction's GAM request is assembled from four layers, later ones winning a 
    `AudienzzTargetingParams`, and the React Native / Flutter `Targeting` APIs, which forward to them).
 3. **The ad's own key-values** — `addSlotTargeting` on the ad, over the ad config's `targeting`
    (see "Per-slot key-values" below).
-4. **The SDK's keys** — `au_sdk`, `au_mediationExcl`, `au_page_seq`, `au_slot`, `hb_refresh_count` and any reserved
+4. **The SDK's keys** — `au_sdk`, `au_mediationExcl`, `au_bp`, `au_sm`, `au_page_seq`, `au_slot`, `hb_refresh_count` and any reserved
    bridge keys. `removeGlobalTargeting` / `clearGlobalTargeting` cannot remove them, and a publisher
    key of the same name is replaced (or removed for interstitial `au_slot`).
 

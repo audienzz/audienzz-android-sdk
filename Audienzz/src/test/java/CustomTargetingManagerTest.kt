@@ -32,6 +32,16 @@ class CustomTargetingManagerTest {
     }
 
     @Test
+    fun `size key-values never come from global targeting`() {
+        val manager = CustomTargetingManager(sdkPlatform = "android", sdkVersion = "0.2.2")
+        manager.addCustomTargeting("au_bp", "9999")
+        manager.addCustomTargeting("section", "sport")
+        val keys = applied(manager)
+        assertEquals(null, keys["au_bp"])
+        assertEquals("sport", keys["section"])
+    }
+
+    @Test
     fun `platform and version are one key`() {
         val keys = applied(CustomTargetingManager(sdkPlatform = "android", sdkVersion = "0.2.2"))
         assertEquals("android-0.2.2", keys["au_sdk"])

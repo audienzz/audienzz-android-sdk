@@ -2,7 +2,9 @@ package org.audienzz.mobile
 
 import android.app.Activity
 import android.os.Looper
+import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdSize
+import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.admanager.AdManagerAdRequest
 import com.google.android.gms.ads.admanager.AdManagerAdView
 import io.mockk.Runs
@@ -252,6 +254,73 @@ class RemoteBannerSizeMappingTest {
         assertEquals(false, changed)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(2, callbacks.size)
+    }
+
+    private val tabletOnly = """[
+        {"minWidthDp":0,"prebidAdSizes":["320x50"]},
+        {"minWidthDp":970,"googleAdSizes":["970x250"],"prebidAdSizes":["970x250"]}
+    ]"""
+
+    @Config(qualifiers = "w393dp-h852dp")
+    @Test fun `a slot where nothing fitted is built once the space allows a size`() {
+        val errors = mutableListOf<LoadAdError>()
+        banner.setAdListener(object : AdListener() {
+            override fun onAdFailedToLoad(error: LoadAdError) { errors += error }
+        })
+        assertNull(create(parse(tabletOnly)))
+        assertEquals(1, errors.size)
+        assertEquals(0, callbacks.size)
+
+        // Nothing else would measure the slot again: there is no banner, so no refresh.
+        RuntimeEnvironment.setQualifiers("w1180dp-h820dp")
+        relayout()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(1, callbacks.size)
+        assertEquals(970, banner.fitSizes!!.ruleMinWidthDp)
+        assertEquals(1, errors.size)
+    }
+
+    @Config(qualifiers = "w393dp-h852dp")
+    @Test fun `a resize after which still nothing fits stays quiet`() {
+        val errors = mutableListOf<LoadAdError>()
+        banner.setAdListener(object : AdListener() {
+            override fun onAdFailedToLoad(error: LoadAdError) { errors += error }
+        })
+        create(parse(tabletOnly))
+        RuntimeEnvironment.setQualifiers("w852dp-h393dp")
+        relayout()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(banner.getChildAt(0))
+        assertEquals(0, callbacks.size)
+        assertEquals(1, errors.size)
+    }
+
+    @Config(qualifiers = "w393dp-h852dp")
+    @Test fun `a destroyed slot is not built on a later resize`() {
+        create(parse(tabletOnly))
+        banner.destroy()
+        RuntimeEnvironment.setQualifiers("w1180dp-h820dp")
+        relayout()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, callbacks.size)
+    }
+
+    @Config(qualifiers = "w1180dp-h820dp")
+    @Test fun `a slot that took the creative's width is measured by the window`() {
+        val density = activity.resources.displayMetrics.density
+        // 300 dp is 787.5 px at 2.625x: the slot's rounded dp width (299) is not the creative's.
+        val creativePx = (300 * density).toInt()
+        banner.layoutParams = android.widget.FrameLayout.LayoutParams(creativePx, 250)
+        relayout()
+        val measure = AudienzzRemoteBannerView::class.java
+            .getDeclaredMethod("measureSpace", Integer::class.java)
+            .apply { isAccessible = true }
+        val own = measure.invoke(banner, null) as SizeFitFilter.Space
+        val ignoring = measure.invoke(banner, creativePx + 1) as SizeFitFilter.Space
+        assertEquals((creativePx / density).toInt(), own.widthDp)
+        assertEquals(true, ignoring.widthDp > 900)
     }
 
     private fun relayout() {

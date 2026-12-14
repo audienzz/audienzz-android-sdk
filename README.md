@@ -103,6 +103,12 @@ With `gamConfig.includeFluid: true` in the ad config, the banner also requests G
 (for example fluid GAM native styles) next to its fixed sizes; Prebid keeps its fixed sizes. A
 fluid ad fills the container width and sets its own height, so let the container wrap its content.
 
+The ad config can also pick the sizes by the space the slot has: `config.sizeMapping` (size lists
+per slot width and window height) and `config.fitFilter` (only sizes that fit the slot and the
+window). When no size is left, nothing is requested and your `AdListener` gets `onAdFailedToLoad`
+with code `AudienzzRemoteBannerView.NO_FITTING_SIZE_ERROR_CODE` (1001); collapse the slot then. See
+[docs/ad-sizes-per-slot.md](docs/ad-sizes-per-slot.md).
+
 If multiple destinations share one native host (Compose/custom navigation), call
 `banner.setScreen(routeInstanceKey)` **before `loadAd()`**, using the same key reported in step 3.
 Use a distinct key for each route instance, not just an article route template. See

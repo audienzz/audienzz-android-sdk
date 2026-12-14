@@ -150,13 +150,13 @@ internal fun InterstitialCapabilities.apply(adUnit: InterstitialAdUnit) {
 }
 
 /**
- * Marks entry points that exist for the Flutter and React Native bridges only. A bridge whose
- * remote interstitials read the ad config itself uses them to hand over the backend values; they
- * are not publisher settings.
+ * Marks entry points that exist for the Flutter and React Native bridges only. A bridge that
+ * reads the ad config itself uses them to hand over the backend values (interstitial formats) or
+ * what it worked out from them (`au_bp` / `au_sm`); they are not publisher settings.
  */
 @RequiresOptIn(
     level = RequiresOptIn.Level.ERROR,
-    message = "Bridge-only. Interstitial formats and API frameworks are backend-controlled.",
+    message = "Bridge-only. These values are backend-controlled or worked out by the SDK.",
 )
 @Retention(AnnotationRetention.BINARY)
 @Target(AnnotationTarget.FUNCTION)

@@ -1,7 +1,9 @@
 package org.audienzz.mobile
 
 import android.app.Activity
+import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdSize
+import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.admanager.AdManagerAdView
 import io.mockk.Runs
 import io.mockk.every
@@ -172,5 +174,30 @@ class RemoteBannerFitFilterTest {
     @Config(qualifiers = "w393dp-h852dp")
     @Test fun `nothing fits builds no ad view`() {
         assertNull(create(parse("""{"maxHeightRatio":0.01}""")))
+    }
+
+    @Config(qualifiers = "w393dp-h852dp")
+    @Test fun `nothing fits is reported once as a failure, again after a banner was built`() {
+        val errors = mutableListOf<LoadAdError>()
+        banner.setAdListener(object : AdListener() {
+            override fun onAdFailedToLoad(error: LoadAdError) { errors += error }
+        })
+        val none = parse("""{"maxHeightRatio":0.01}""")
+        create(none)
+        create(none)
+        assertEquals(1, errors.size)
+        assertEquals(AudienzzRemoteBannerView.NO_FITTING_SIZE_ERROR_CODE, errors[0].code)
+        assertEquals(AudienzzRemoteBannerView.ERROR_DOMAIN, errors[0].domain)
+
+        create(parse("""{"maxHeightRatio":0.35}"""))
+        create(none)
+        assertEquals(2, errors.size)
+    }
+
+    @Config(qualifiers = "w393dp-h852dp")
+    @Test fun `a publisher cannot set the breakpoint key`() {
+        create(parse("""{"maxHeightRatio":0.35}"""))
+        banner.addSlotTargeting("au_bp", "1")
+        assertEquals(setOf("390"), slotTargeting()["au_bp"])
     }
 }
