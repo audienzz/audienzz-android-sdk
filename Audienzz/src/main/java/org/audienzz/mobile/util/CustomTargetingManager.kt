@@ -1,5 +1,6 @@
 import android.util.Log
 import com.google.android.gms.ads.admanager.AdManagerAdRequest
+import org.audienzz.mobile.targeting.SlotTargeting
 import org.json.JSONObject
 
 class CustomTargetingManager(
@@ -116,6 +117,10 @@ class CustomTargetingManager(
             .build()
             .customTargeting
         request.customTargeting.putAll(layered)
+        // SDK-owned slot keys travel only from the slot's SDK layer, never from the publisher's request.
+        SlotTargeting.SDK_OWNED_KEYS
+            .filter { it !in slotTargeting }
+            .forEach { request.customTargeting.remove(it) }
     }
 
     /**
@@ -129,6 +134,8 @@ class CustomTargetingManager(
     ): AdManagerAdRequest.Builder {
         // Publisher keys first, then SDK keys — reserved keys always win.
         targetingMap.forEach { (key, value) ->
+            // SDK-owned slot keys (au_bp, au_sm) never come from global targeting.
+            if (key in SlotTargeting.SDK_OWNED_KEYS) return@forEach
             if (value.contains(",")) {
                 requestBuilder.addCustomTargeting(key, value.split(","))
             } else {

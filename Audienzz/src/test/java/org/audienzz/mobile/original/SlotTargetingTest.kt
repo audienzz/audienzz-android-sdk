@@ -76,6 +76,28 @@ class SlotTargetingTest {
      * The React Native and Flutter plugins call `setSlotTargeting(Map)` by reflection, so they still
      * build against SDKs without it. This is the shape they look up.
      */
+    @Test fun `SDK-owned keys come only from the SDK layer`() {
+        val slot = SlotTargeting()
+        slot.setRemote(mapOf("au_bp" to listOf("1"), "position" to listOf("top")))
+        slot.set("au_sm", listOf("2"))
+        assertNull(slot.effective()["au_bp"])
+        assertNull(slot.effective()["au_sm"])
+        assertEquals(setOf("top"), slot.effective()["position"])
+        slot.setSdk(mapOf("au_bp" to "390", "au_sm" to "0", "other" to "x"))
+        assertEquals(setOf("390"), slot.effective()["au_bp"])
+        assertEquals(setOf("0"), slot.effective()["au_sm"])
+        assertNull(slot.effective()["other"])
+        slot.setSdk(emptyMap())
+        assertNull(slot.effective()["au_bp"])
+    }
+
+    @Test fun `a global SDK-owned key is dropped from the keywords`() {
+        assertEquals(
+            "department=accueil,position=wideboard_3",
+            merged(position, global("au_bp=9999,department=accueil")),
+        )
+    }
+
     @Test fun `the bridges can reach setSlotTargeting by reflection`() {
         listOf(
             org.audienzz.mobile.AudienzzAdUnit::class.java,

@@ -2,10 +2,12 @@ package org.audienzz.mobile
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Bundle
 import android.util.AttributeSet
 import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.widget.FrameLayout
 import com.google.ads.mediation.admob.AdMobAdapter
 import com.google.android.gms.ads.AdListener
@@ -22,15 +24,18 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.audienzz.mobile.addentum.AudienzzAdViewUtils
+import org.audienzz.mobile.api.config.RemoteAdSize
 import org.audienzz.mobile.api.config.RemoteAdUnitConfig
 import org.audienzz.mobile.di.MainComponent
 import org.audienzz.mobile.original.AudienzzAdViewHandler
 import org.audienzz.mobile.slot.SlotDistanceZones
 import org.audienzz.mobile.targeting.SlotTargeting
 import org.audienzz.mobile.util.AudienzzDiagnostics
+import org.audienzz.mobile.util.SizeFitFilter
 import org.audienzz.mobile.util.addDistanceListener
 import org.audienzz.mobile.util.pxToDp
 import java.util.UUID
+import kotlin.math.abs
 
 @SuppressLint("ViewConstructor")
 @Suppress("TooManyFunctions")
@@ -207,6 +212,7 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         removeAllViews()
         stopSlotDistanceMonitor()
         currentConfig = null
+        noFitConfig = null
         scope.cancel()
     }
 
@@ -351,6 +357,180 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
 
     private fun createAdFromConfig(config: RemoteAdUnitConfig) = createAdFromConfig(config, continuesSlot = false)
 
+    /** Whether the current no-fit state was already reported (see [reportNoFittingSize]). */
+    private var noFittingSizeReported = false
+
+    /** A rebuild for a new space is on its way; further loads of the old banner wait for it. */
+    private var fitRebuildPending = false
+
+    /**
+     * The ad config of a slot that requested nothing because no size fitted; `null` once a banner is
+     * built (or the view destroyed). While set, a resize of this view or a configuration change
+     * (rotation, split screen, a host that handles those itself) measures the slot again.
+     */
+    private var noFitConfig: RemoteAdUnitConfig? = null
+    private var noFitRecheckPending = false
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        scheduleNoFitRecheck()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration?) {
+        super.onConfigurationChanged(newConfig)
+        scheduleNoFitRecheck()
+    }
+
+    /**
+     * After a no-fit, nothing else would ever measure the slot again: there is no banner, so no
+     * refresh. Posted, so the new layout is in place; builds the banner (from the current ad config)
+     * as soon as a size fits.
+     */
+    private fun scheduleNoFitRecheck() {
+        if (noFitConfig == null || noFitRecheckPending) return
+        noFitRecheckPending = true
+        post {
+            noFitRecheckPending = false
+            val config = noFitConfig ?: return@post
+            if (resolveFit(config).gamSizes.isEmpty()) return@post
+            Log.d(TAG, "A size fits ${measureSpace()} now for id=$adConfigId — building")
+            scope.launch {
+                val latest = MainComponent.remoteConfigManager?.let { manager ->
+                    withContext(Dispatchers.IO) { manager.getAdUnitConfig(configId = adConfigId) }
+                }
+                if (noFitConfig === config) createAdFromConfig(latest ?: config)
+            }
+        }
+    }
+
+    /**
+     * Tells the publisher's [AdListener] once that nothing is requested because no size fits, so the
+     * host can collapse the slot. Once per no-fit state: React Native loads again on layout, and a
+     * built banner resets it.
+     */
+    private fun reportNoFittingSize() {
+        if (noFittingSizeReported) return
+        noFittingSizeReported = true
+        externalAdListener?.onAdFailedToLoad(
+            LoadAdError(
+                NO_FITTING_SIZE_ERROR_CODE,
+                NO_FITTING_SIZE_MESSAGE,
+                ERROR_DOMAIN,
+                null,
+                null,
+            ),
+        )
+    }
+
+    /**
+     * Builds the banner again for the slot's new space, from the CURRENT ad config: a config that was
+     * refreshed since [handler]'s banner was built must not be undone. Falls back to [built].
+     */
+    private fun rebuildForNewSpace(handler: AudienzzAdViewHandler, built: RemoteAdUnitConfig) {
+        if (fitRebuildPending) return
+        fitRebuildPending = true
+        scope.launch {
+            try {
+                val latest = MainComponent.remoteConfigManager?.let { manager ->
+                    withContext(Dispatchers.IO) { manager.getAdUnitConfig(configId = adConfigId) }
+                }
+                if (adViewHandler === handler) createAdFromConfig(latest ?: built)
+            } finally {
+                fitRebuildPending = false
+            }
+        }
+    }
+
+    /** The sizes the current banner was built with after the fit filter. */
+    internal var fitSizes: FitResult? = null
+        private set
+
+    /**
+     * [space] is null with both the fit filter and the size mapping off; [breakpoint] then too (and
+     * when nothing could be measured). [ruleMinWidthDp]: the matched size-mapping rule, null for none.
+     */
+    internal data class FitResult(
+        val gamSizes: List<RemoteAdSize>,
+        val prebidSizes: List<RemoteAdSize>,
+        val breakpoint: String?,
+        val space: SizeFitFilter.Space?,
+        /** The window size (px) the sizes were fitted to; only a change of it triggers a re-check. */
+        val windowPx: Pair<Int, Int>? = null,
+        val ruleMinWidthDp: Int? = null,
+    )
+
+    /**
+     * The sizes for this slot now: the matching `sizeMapping` rule's lists (else the top-level
+     * ones), then cut by the fit filter. All configured sizes with both off.
+     */
+    private fun resolveFit(config: RemoteAdUnitConfig, ignoringWidthPx: Int? = null): FitResult {
+        val settings = config.config.fitFilter
+        val rules = config.config.sizeMapping
+        if (settings == null && rules.isEmpty()) {
+            return FitResult(config.gamConfig.adSizes, config.prebidConfig.adSizes, null, null)
+        }
+        val space = measureSpace(ignoringWidthPx)
+        val rule = SizeFitFilter.selectRule(rules, space)
+        val gam = rule?.gamSizes ?: config.gamConfig.adSizes
+        val prebid = rule?.prebidSizes ?: config.prebidConfig.adSizes
+        return FitResult(
+            gamSizes = SizeFitFilter.filter(gam, settings, space),
+            prebidSizes = SizeFitFilter.filter(prebid, settings, space),
+            breakpoint = space.takeIf { it.widthDp > 0 }?.let(SizeFitFilter::breakpointValue),
+            space = space,
+            windowPx = windowPx(),
+            ruleMinWidthDp = rule?.minWidthDp,
+        )
+    }
+
+    private fun windowPx(): Pair<Int, Int> {
+        val root = rootView?.takeIf { isAttachedToWindow }
+        val metrics = resources.displayMetrics
+        return (root?.width?.takeIf { it > 0 } ?: metrics.widthPixels) to
+            (root?.height?.takeIf { it > 0 } ?: metrics.heightPixels)
+    }
+
+    private fun fitChanged(config: RemoteAdUnitConfig, built: FitResult): Boolean {
+        if (built.space == null) return false
+        // Only a window change (rotation, split screen) counts: a wrap_content slot takes the shown
+        // creative's width, which must not be read as a narrower slot.
+        // Measure again when the window changed, or when this view now has a width of its own:
+        // neither the width the sizes were fitted to (often the screen, measured before layout) nor
+        // the shown creative's width (which a wrap_content slot takes, and which is no narrower slot).
+        // Compared in px: the creative's dp width and this view's rounded dp width can differ by one.
+        val creativePx = adView?.adSize?.takeIf { it.width > 0 }?.getWidthInPixels(context)
+        val hostWidthChanged = width > 0 && !isCreativeWidth(width, creativePx) &&
+            resources.pxToDp(width) != built.space?.widthDp
+        if (windowPx() == built.windowPx && !hostWidthChanged) return false
+        val now = resolveFit(config, ignoringWidthPx = creativePx)
+        return now.ruleMinWidthDp != built.ruleMinWidthDp ||
+            now.gamSizes != built.gamSizes || now.prebidSizes != built.prebidSizes
+    }
+
+    /** Whether [px] is (within rounding) the shown creative's width [creativePx]. */
+    private fun isCreativeWidth(px: Int, creativePx: Int?) = creativePx != null && abs(px - creativePx) <= 1
+
+    /**
+     * The slot's width once laid out (this view spans the slot), else its parent's, else the
+     * screen's; the height of the window the app draws in (split screen included), else the screen's.
+     *
+     * [ignoringWidthPx]: the shown creative's width. A slot that has taken it (a host that sizes
+     * its slot to the ad) says nothing about the space, so the window's width is used, as on iOS.
+     */
+    private fun measureSpace(ignoringWidthPx: Int? = null): SizeFitFilter.Space {
+        val metrics = resources.displayMetrics
+        val widthPx = if (width > 0 && isCreativeWidth(width, ignoringWidthPx)) {
+            windowPx().first
+        } else {
+            width.takeIf { it > 0 }
+                ?: (parent as? View)?.width?.takeIf { it > 0 }
+                ?: metrics.widthPixels
+        }
+        // Detached (recycled, off-screen page), rootView is the top of this subtree, not the window.
+        val heightPx = rootView?.takeIf { isAttachedToWindow }?.height?.takeIf { it > 0 } ?: metrics.heightPixels
+        return SizeFitFilter.Space(resources.pxToDp(widthPx), resources.pxToDp(heightPx))
+    }
+
     /** [continuesSlot]: a rebuild after a clear, in the same slot (see [scheduleSlotReset]). */
     @Suppress("SpreadOperator")
     private fun createAdFromConfig(config: RemoteAdUnitConfig, continuesSlot: Boolean) {
@@ -367,11 +547,16 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         val gamConfig = config.gamConfig
         val prebidConfig = config.prebidConfig
 
-        val sortedGamSizes = gamConfig.adSizes
+        // Size mapping, then fit filter: only the sizes for (and fitting) this slot. From here on every
+        // use (request sizes, Prebid primary size, placeholder height) sees the filtered lists.
+        val fit = resolveFit(config)
+        fitSizes = fit
+
+        val sortedGamSizes = fit.gamSizes
             .sortedByDescending { it.width * it.height }
             .map { AdSize(it.width, it.height) }
 
-        val sortedPrebidSizes = prebidConfig.adSizes
+        val sortedPrebidSizes = fit.prebidSizes
             .sortedByDescending { it.width * it.height }
 
         val prebidPrimarySize = sortedPrebidSizes.firstOrNull()
@@ -381,9 +566,26 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         // load at all, while iOS sent Prebid a 0x0 request that could never fill; both now serve
         // GAM without asking Prebid.
         if (sortedGamSizes.isEmpty()) {
-            Log.e(TAG, "No GAM sizes in remote config for id=$adConfigId")
+            if (fit.ruleMinWidthDp != null) {
+                // The matched size-mapping rule has no GAM size left: no request at all.
+                Log.d(
+                    TAG,
+                    "No GAM size for rule ${fit.ruleMinWidthDp} at ${fit.space} for id=$adConfigId — not requesting",
+                )
+            } else if (fit.space != null && gamConfig.adSizes.isNotEmpty()) {
+                // Nothing fits: no request at all (the predecessor is already gone above).
+                Log.d(TAG, "No configured size fits ${fit.space} for id=$adConfigId — not requesting")
+            } else {
+                Log.e(TAG, "No GAM sizes in remote config for id=$adConfigId")
+            }
+            if (fit.space != null) {
+                noFitConfig = config
+                reportNoFittingSize()
+            }
             return
         }
+        noFitConfig = null
+        noFittingSizeReported = false
         val headerBidding = prebidPrimarySize != null
         if (!headerBidding) {
             Log.i(TAG, "No Prebid sizes in remote config for id=$adConfigId — serving GAM-only")
@@ -489,12 +691,22 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             prebidPrimarySize?.height ?: sortedGamSizes.first().height,
         ).apply {
             bannerParameters = parameters
+            // Every other Prebid size of the slot, not just the primary one: without these, bidders
+            // were asked for the largest size alone (iOS and the Flutter plugin always sent all).
+            sortedPrebidSizes.drop(1).forEach { addAdditionalSize(it.width, it.height) }
 
             // A missing/null refreshTimeSeconds means no periodic refresh, the same as an explicit 0.
             setAutoRefreshInterval(config.config.refreshTimeSeconds ?: 0)
         }
 
         slotTargeting.setRemote(config.targeting)
+        // SDK-owned (SlotTargeting.SDK_OWNED_KEYS): neither the ad config nor the publisher can set them.
+        slotTargeting.setSdk(
+            listOfNotNull(
+                fit.breakpoint?.let { BREAKPOINT_KEY to it },
+                fit.ruleMinWidthDp?.let { SIZE_MAPPING_KEY to it.toString() },
+            ).toMap(),
+        )
         adUnitLocal.slotTargeting = slotTargeting
         adUnit = adUnitLocal
 
@@ -522,6 +734,13 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             gamRequestBuilder = gamRequestBuilder(),
         ) { request, resultCode ->
             Log.d(TAG, "Ad request prepared, resultCode=${resultCode ?: "unknown"}")
+            // Rotation, split screen or a resized slot can change which sizes fit. Checked before
+            // every Google load (refreshes included); a different size set is built anew instead.
+            if (adViewHandler === handler && fitChanged(config, fit)) {
+                Log.d(TAG, "Fitting sizes changed for id=$adConfigId — rebuilding")
+                rebuildForNewSpace(handler, config)
+                return@load
+            }
             adViewLocal.loadAd(request)
         }
         handler.enableSmartRefresh()
@@ -707,6 +926,24 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
     companion object {
         private const val TAG = "AudienzzRemoteConfigBannerView"
         private const val DEFAULT_PREFETCH_DISTANCE_DP = 0
+
+        /** Key-value with the slot width (dp, rounded down to 10) when the fit filter is on. */
+        internal const val BREAKPOINT_KEY = "au_bp"
+
+        /** Domain of the failures this view reports itself (not Google's). */
+        const val ERROR_DOMAIN = "com.audienzz.sdk"
+
+        /**
+         * Error code passed to [AdListener.onAdFailedToLoad] when the ad config's size mapping or fit
+         * filter leaves no GAM size for this slot: nothing is requested, and a banner shown before
+         * (e.g. before a rotation) has been removed, so the host can collapse the slot. Same code on
+         * iOS and in the Flutter and React Native bridges.
+         */
+        const val NO_FITTING_SIZE_ERROR_CODE = 1001
+        private const val NO_FITTING_SIZE_MESSAGE = "No configured ad size fits the slot"
+
+        /** Key-value with the matched size-mapping rule's `minWidthDp`, sent only when one matched. */
+        internal const val SIZE_MAPPING_KEY = "au_sm"
 
         /** Return distance 0: how long the slot must stay in view before it refreshes. */
         internal const val RETURN_VISIBLE_DWELL_MS = 1_000L

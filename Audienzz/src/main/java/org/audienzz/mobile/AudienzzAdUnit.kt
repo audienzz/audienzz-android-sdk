@@ -156,6 +156,14 @@ abstract class AudienzzAdUnit internal constructor(
     fun getSlotTargeting(): Map<String, Set<String>> = slotTargeting.effective()
 
     /**
+     * For bridges that work out `au_bp` / `au_sm` themselves (the Flutter plugin, which resolves
+     * the ad config in Dart). Replaces the SDK layer; keys other than those are ignored. Apps do
+     * not call this.
+     */
+    @AudienzzBridgeApi
+    fun setSdkSlotTargeting(values: Map<String, String>) = slotTargeting.setSdk(values)
+
+    /**
      * Hands this auction's slot key-values to Prebid as the ad unit's own ORTB config (or clears
      * it). Run right before every `fetchDemand`, so it reflects the global key-values as they are
      * at that moment.

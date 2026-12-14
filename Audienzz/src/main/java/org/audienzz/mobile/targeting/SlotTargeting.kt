@@ -10,10 +10,15 @@ import org.json.JSONObject
  * key both set sends the values of both, each once; neither layer overrides the other. Within the
  * publisher layer a value set is replaced, not extended, by a later call for the same key — the
  * same as global targeting (`AudienzzTargetingParams.addGlobalTargeting`).
+ *
+ * A third layer holds the key-values the SDK computes for the slot ([SDK_OWNED_KEYS]: `au_bp`,
+ * `au_sm`). Those names belong to the SDK alone: values under them from either layer above are
+ * never sent, so a report on them always means what the SDK measured. Same as iOS.
  */
 internal class SlotTargeting {
     private val publisher = LinkedHashMap<String, Set<String>>()
     private var remote: Map<String, Set<String>> = emptyMap()
+    private var sdk: Map<String, Set<String>> = emptyMap()
 
     @Synchronized
     fun set(key: String, values: Collection<String>) {
@@ -58,19 +63,36 @@ internal class SlotTargeting {
         }.toMap()
     }
 
+    /** Replaces the SDK layer (see [SDK_OWNED_KEYS]); keys outside that set are ignored. */
+    @Synchronized
+    fun setSdk(values: Map<String, String>) {
+        sdk = values.filter { (key, value) -> key in SDK_OWNED_KEYS && value.isNotBlank() }
+            .mapValues { (_, value) -> setOf(value) }
+    }
+
     /**
      * Both layers together, keys sorted: a key both set has the values of both
-     * (`position=wideboard_3` from the ad config plus `position=top` from the publisher).
+     * (`position=wideboard_3` from the ad config plus `position=top` from the publisher). SDK-owned
+     * keys come from the SDK layer only.
      */
     @Synchronized
     fun effective(): Map<String, Set<String>> {
         val merged = sortedMapOf<String, Set<String>>()
         remote.forEach { (key, values) -> merged[key] = values }
         publisher.forEach { (key, values) -> merged[key] = (merged[key].orEmpty() + values).toSortedSet() }
+        SDK_OWNED_KEYS.forEach { merged.remove(it) }
+        merged.putAll(sdk)
         return merged
     }
 
     companion object {
+        /**
+         * Keys only the SDK sets on a slot: `au_bp` (slot width, rounded down to 10) and `au_sm`
+         * (the matched size-mapping rule). Dropped from the remote and publisher layers, and from
+         * global targeting.
+         */
+        val SDK_OWNED_KEYS: Set<String> = setOf("au_bp", "au_sm")
+
         /**
          * Trimmed, or null when blank or holding `,` or `=`: either would break the
          * `key=value,key=value` string Prebid receives.
@@ -110,7 +132,10 @@ internal class SlotTargeting {
             }.orEmpty()
             val kept = globalKeywords.split(",")
                 .map { it.trim() }
-                .filter { it.isNotEmpty() && it.substringBefore("=").trim() !in slot.keys }
+                .filter {
+                    val key = it.substringBefore("=").trim()
+                    it.isNotEmpty() && key !in slot.keys && key !in SDK_OWNED_KEYS
+                }
             val slotPairs = slot.toSortedMap().flatMap { (key, values) ->
                 values.sorted().map { "$key=$it" }
             }
