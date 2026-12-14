@@ -5,6 +5,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- **Interstitials request banner only by default.** An interstitial whose ad config has no
+  `prebidConfig.format` (or an unknown value), and every hand-built interstitial, used to ask for
+  banner + video. The bid is rendered by a GAM display creative (Prebid Universal Creative), which
+  cannot play a video bid, and with video in the impression Xandr bid no banner line item: the
+  ESH interstitials got no Xandr demand until their configs were set to `banner`. The default is
+  now `banner`; `video` and `bannerAndVideo` stay available per ad config. The analytics subtype
+  of a default interstitial changes from `multiformat` to `html`. See
+  `docs/interstitial-capabilities.md`.
 - **Lazy loading honours the prefetch distance again.** The prefetch check cut the margin down to
   the bounds of every view around the ad, so a wrapper the size of the slot (the SDK's own banner
   views, the React Native host view, a list cell) reduced it to zero: banners only started loading

@@ -34,16 +34,16 @@ class InterstitialCapabilitiesTest {
     private data class Row(val format: String?, val apis: List<Int>?, val expectFormat: Format, val expectApis: List<Int>)
 
     private val table = listOf(
-        Row(null, null, Format.BANNER_AND_VIDEO, listOf(3, 5, 6, 7)),
+        Row(null, null, Format.BANNER, listOf(3, 5, 6, 7)),
         Row("banner", listOf(7), Format.BANNER, listOf(7)),
         Row("video", listOf(3, 7), Format.VIDEO, listOf(3, 7)),
         Row("bannerAndVideo", listOf(5), Format.BANNER_AND_VIDEO, listOf(5)),
-        Row("BANNER", null, Format.BANNER_AND_VIDEO, listOf(3, 5, 6, 7)),
-        Row("native", listOf(3), Format.BANNER_AND_VIDEO, listOf(3)),
-        Row("", emptyList(), Format.BANNER_AND_VIDEO, listOf(3, 5, 6, 7)),
-        Row(null, listOf(1, 2, 4), Format.BANNER_AND_VIDEO, listOf(3, 5, 6, 7)),
-        Row(null, listOf(7, 3, 7, 99), Format.BANNER_AND_VIDEO, listOf(7, 3)),
-        Row(null, listOf(-1, 0), Format.BANNER_AND_VIDEO, listOf(3, 5, 6, 7)),
+        Row("BANNER", null, Format.BANNER, listOf(3, 5, 6, 7)),
+        Row("native", listOf(3), Format.BANNER, listOf(3)),
+        Row("", emptyList(), Format.BANNER, listOf(3, 5, 6, 7)),
+        Row(null, listOf(1, 2, 4), Format.BANNER, listOf(3, 5, 6, 7)),
+        Row(null, listOf(7, 3, 7, 99), Format.BANNER, listOf(7, 3)),
+        Row(null, listOf(-1, 0), Format.BANNER, listOf(3, 5, 6, 7)),
     )
 
     @Test fun `the shared validation table`() {
@@ -114,18 +114,34 @@ class InterstitialCapabilitiesTest {
         )
     }
 
-    @Test fun `with no configuration a hand-built interstitial asks for banner and video with every api`() {
+    @Test fun `with no configuration a hand-built interstitial asks for banner only with every api`() {
         val unit = AudienzzInterstitialAdUnit("probe")
         request(unit)
-        assertEquals("banner and video", setOf(AdFormat.INTERSTITIAL, AdFormat.VAST), formatsOf(unit))
+        assertEquals(
+            "a display creative renders the bid and cannot play video",
+            setOf(AdFormat.INTERSTITIAL),
+            formatsOf(unit),
+        )
+        assertEquals(listOf(3, 5, 6, 7), bannerApi(unit))
+        assertEquals(AdSubtype.HTML, unit.getSubType())
+    }
+
+    @OptIn(AudienzzBridgeApi::class)
+    @Test fun `banner and video asks for both with playable video`() {
+        val unit = AudienzzInterstitialAdUnit("probe")
+        unit.setBackendCapabilities("bannerAndVideo", null)
+        request(unit)
+        assertEquals(setOf(AdFormat.INTERSTITIAL, AdFormat.VAST), formatsOf(unit))
         assertEquals(listOf(3, 5, 6, 7), bannerApi(unit))
         assertEquals(listOf(3, 5, 6, 7), videoApi(unit))
         assertEquals("a video request is always playable", listOf("video/mp4"), unit.videoParameters?.mimes)
         assertEquals(AdSubtype.MULTIFORMAT, unit.getSubType())
     }
 
+    @OptIn(AudienzzBridgeApi::class)
     @Test fun `publisher api settings are ignored and other video settings kept`() {
         val unit = AudienzzInterstitialAdUnit("probe")
+        unit.setBackendCapabilities("bannerAndVideo", null)
         unit.bannerParameters = AudienzzBannerParameters().apply { api = listOf(AudienzzSignals.Api.VPAID_1) }
         unit.videoParameters = AudienzzVideoParameters(listOf("video/mp4")).apply {
             api = listOf(AudienzzSignals.Api.VPAID_2)
@@ -159,7 +175,7 @@ class InterstitialCapabilitiesTest {
         val unit = AudienzzInterstitialAdUnit("probe")
         unit.setBackendCapabilities("native", listOf(1, 2))
         request(unit)
-        assertEquals(setOf(AdFormat.INTERSTITIAL, AdFormat.VAST), formatsOf(unit))
+        assertEquals(setOf(AdFormat.INTERSTITIAL), formatsOf(unit))
         assertEquals(listOf(3, 5, 6, 7), bannerApi(unit))
     }
 
