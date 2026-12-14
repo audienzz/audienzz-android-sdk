@@ -75,9 +75,6 @@ adheres to [Semantic Versioning](https://semver.org/).
   `cancelReturnRefresh()`. They were internal to `AudienzzRemoteBannerView`; no behaviour change.
 - **Distances apply on both axes**, so a slot in a horizontal carousel is measured along the
   carousel. Gallery slots never use these settings.
-- **Behaviour change: `prefetchDistanceDp: null` now means no prefetch** (load when the slot enters
-  the viewport); it used to mean a hidden 200 dp. Configs relying on the old default must set 200
-  explicitly before this version reaches publishers.
 - Diagnostics: `AUDZ slot clear`, `AUDZ slot returnRefresh`, `AUDZ slot returnSkip reason=…`.
 - **Own campaigns can win in GAM (`au_mediationExcl=1`).** Publisher self-bookings and other own campaigns
   (Xandr priority >= 17 or roadblock) win Xandr at a price of zero, so they reached GAM as

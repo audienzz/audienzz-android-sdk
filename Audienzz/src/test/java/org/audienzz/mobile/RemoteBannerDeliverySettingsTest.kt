@@ -96,7 +96,7 @@ class RemoteBannerDeliverySettingsTest {
             "remote-config banners wait for the viewport unless something asks otherwise",
             v.resolveLazyLoad(config()),
         )
-        assertEquals("null prefetchDistanceDp means no prefetch", 0, v.resolvePrefetchMarginDp(config()))
+        assertEquals("null prefetchDistanceDp means 200 dp, as in every released SDK", 200, v.resolvePrefetchMarginDp(config()))
     }
 
     @Test fun `the ad config overrides the sdk defaults`() {
@@ -114,7 +114,7 @@ class RemoteBannerDeliverySettingsTest {
         view().loadAd()
         pump()
         assertEquals(true, loadedLazy)
-        assertEquals(0, loadedMargin)
+        assertEquals(200, loadedMargin)
     }
 
     @Test fun `an explicitly eager placement reaches the handler eagerly`() {
@@ -178,7 +178,12 @@ class RemoteBannerDeliverySettingsTest {
     @Test fun `the return distance defaults to the effective prefetch distance`() {
         val v = view()
         assertEquals(700, v.resolveSlotDistanceSettings(config(prefetchDp = 700, returnMinSeconds = 5))?.refreshOnReturnDistanceDp)
-        assertEquals(0, v.resolveSlotDistanceSettings(config(returnMinSeconds = 5))?.refreshOnReturnDistanceDp)
+        assertEquals(200, v.resolveSlotDistanceSettings(config(returnMinSeconds = 5))?.refreshOnReturnDistanceDp)
+        assertEquals(
+            "an explicit 0 turns prefetch off",
+            0,
+            v.resolveSlotDistanceSettings(config(prefetchDp = 0, returnMinSeconds = 5))?.refreshOnReturnDistanceDp,
+        )
         assertNull(
             "no return distance without refreshOnReturnMinSeconds",
             v.resolveSlotDistanceSettings(config(prefetchDp = 200, clearDp = 1000, returnDp = 50))?.refreshOnReturnDistanceDp,

@@ -99,9 +99,9 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         config.config.lazyLoad ?: DEFAULT_LAZY_LOAD
 
     /**
-     * Resolved prefetch margin in dp: the ad config's `prefetchDistanceDp`, else 0 — no prefetch,
-     * the slot loads when it enters the viewport. (Before slot clearing, null meant a hidden 200 dp;
-     * the backend migrates such configs to an explicit 200.)
+     * Resolved prefetch margin in dp: the ad config's `prefetchDistanceDp`, else 200. The backend
+     * sends null for placements nobody tuned, and released SDKs read that as 200 too; 0 turns
+     * prefetch off on every version.
      */
     internal fun resolvePrefetchMarginDp(config: RemoteAdUnitConfig): Int =
         config.config.prefetchDistanceDp ?: DEFAULT_PREFETCH_DISTANCE_DP
@@ -925,7 +925,7 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
 
     companion object {
         private const val TAG = "AudienzzRemoteConfigBannerView"
-        private const val DEFAULT_PREFETCH_DISTANCE_DP = 0
+        private const val DEFAULT_PREFETCH_DISTANCE_DP = 200
 
         /** Key-value with the slot width (dp, rounded down to 10) when the fit filter is on. */
         internal const val BREAKPOINT_KEY = "au_bp"

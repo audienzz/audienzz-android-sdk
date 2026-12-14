@@ -370,7 +370,7 @@ If raising it does not move the auction earlier, the ad component is not mountin
 | Setting | Ad config field (`config`) | Default |
 |---|---|---|
 | Lazy loading | `lazyLoad` | `true` — the auction waits for the viewport |
-| Prefetch margin | `prefetchDistanceDp` | `null` = no prefetch, the slot loads when it enters the viewport |
+| Prefetch margin | `prefetchDistanceDp` | `null` = 200 dp; `0` = no prefetch, the slot loads when it enters the viewport |
 | Clear distance | `clearDistanceDp` | `null` = off |
 | Refresh on return | `refreshOnReturnMinSeconds` | `null` = off |
 | Return distance | `refreshOnReturnDistanceDp` | `null` = the prefetch distance |
