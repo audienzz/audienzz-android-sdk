@@ -3,7 +3,7 @@
 All notable changes to the Audienzz Android SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.3.8
 
 - **Minified release builds no longer fail on AppLovin classes.** Prebid's MAX adapters come with
   the SDK, but AppLovin itself is excluded, so R8 stopped an app's release build with "Missing

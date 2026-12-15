@@ -17,7 +17,7 @@ ksp {
     arg(RoomSchemaArgProvider(File(projectDir, "schemas")))
 }
 
-val audienzzSdkVersion = "0.3.7"
+val audienzzSdkVersion = "0.3.8"
 
 android {
     testOptions {

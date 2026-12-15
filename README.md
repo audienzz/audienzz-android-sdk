@@ -1,15 +1,24 @@
 Audienzz Android SDK
 ========
 
-## What's new in 0.3.7
+## What's new in 0.3.8
 
-- **Banners are sized to the Prebid creative.** When a Prebid bid renders through a GAM creative of
-  another size (a 320x50 bid in a 300x250 creative, say), the banner takes the bid's size instead of
-  the GAM creative's. On by default for every banner through `AudienzzAdViewHandler`; turn it off
-  with `resizeToPrebidCreative = false` or the ad config's `config.resizeToPrebidCreative`. The
-  proper fix is still in GAM: size the Prebid line items' creatives by `hb_size`.
-- **`AudienzzRemoteBannerView.onAdSizeChanged`:** called when the banner was resized to the Prebid
-  creative, for hosts that size the slot themselves (React Native, Flutter).
+- **Anchor banners (`AudienzzAnchoredBannerView`).** A remote-config banner docked to the bottom or
+  top of the screen, with an optional collapse or close tab, close duration, show triggers (after
+  scrolling or after some seconds), a frequency cap for Google's collapsible overlay, and an inline
+  mode for a container the app places itself. Nothing shows until the first ad.
+- **Per-slot key-values.** `addSlotTargeting(key, value)` and friends on remote banners (and
+  `setSlotTargeting` on the anchor), sent to GAM and to Prebid. The ad config's `targeting` and the
+  app's values add up.
+- **Ad sizes per slot:** `config.sizeMapping` and `config.fitFilter` pick the sizes that fit the
+  slot (re-checked before every request, e.g. after rotation). New SDK keys `au_bp` / `au_sm`.
+  Remote banners now ask Prebid for all their sizes, not only the largest.
+- **Slot clearing and refresh on return:** `config.clearDistanceDp`,
+  `config.refreshOnReturnMinSeconds`, `config.refreshOnReturnDistanceDp`. Lazy loading honours the
+  full prefetch distance again.
+- **Interstitials request banner only by default.** `prebidConfig.format` still selects video.
+- **Own campaigns can win in GAM:** zero-price own creatives get `au_mediationExcl=1`.
+- **Minified (R8) release builds** no longer fail on AppLovin classes.
 
 All new ad config fields are optional; without them the defaults apply. Full list:
 [CHANGELOG](CHANGELOG.md).
@@ -30,11 +39,11 @@ Google Mobile Ads **app ID**. GAM ad-unit paths and Prebid placement IDs come fr
 repositories { mavenCentral() }
 
 dependencies {
-  implementation 'com.audienzz:sdk:0.3.7'
+  implementation 'com.audienzz:sdk:0.3.8'
 }
 ```
 
-This guide targets Android SDK **0.3.7** (minimum Android API **24**). Find releases on
+This guide targets Android SDK **0.3.8** (minimum Android API **24**). Find releases on
 [Maven Central](https://central.sonatype.com/artifact/com.audienzz/sdk). Add your
 GAM/AdMob app ID to `AndroidManifest.xml` as `com.google.android.gms.ads.APPLICATION_ID`.
 In GAM, leave each banner ad unit's **refresh rate unset**; Audienzz owns refresh.
@@ -231,7 +240,7 @@ repositories {
 }
 
 dependencies {
-  implementation 'com.audienzz:sdk:0.3.7'
+  implementation 'com.audienzz:sdk:0.3.8'
 }
 ```
 
