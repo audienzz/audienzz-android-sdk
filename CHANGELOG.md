@@ -5,6 +5,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- **Minified release builds no longer fail on AppLovin classes.** Prebid's MAX adapters come with
+  the SDK, but AppLovin itself is excluded, so R8 stopped an app's release build with "Missing
+  class com.applovin…" (Flutter apps shrink release builds by default). The SDK's consumer
+  ProGuard rules now include `-dontwarn com.applovin.**`; apps no longer need their own rule.
 - **Anchor: hidden until the first ad, and inline mode.** `AudienzzAnchoredBannerView` no longer
   shows its bar, tab or content margin before the first ad arrives: the slot is reserved but
   transparent (touches pass through), and the tab and hairline fade in on fill; with no fill
