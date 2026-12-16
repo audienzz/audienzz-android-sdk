@@ -3,6 +3,14 @@
 All notable changes to the Audienzz Android SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Own campaigns can win in GAM on interstitials too (`au_mediationExcl=1`).** A zero-price Xandr win
+  whose creative is on the mediation-excluded list now tags the GAM request of
+  `AudienzzInterstitialAdHandler` (and so `AudienzzRemoteConfigInterstitial`), as it already did for
+  banners; every other request has the key cleared. Needs a sponsorship line item on the
+  interstitial ad units targeting `au_mediationExcl=1`. Rewarded ads are unchanged.
+
 ## 0.3.8
 
 - **Minified release builds no longer fail on AppLovin classes.** Prebid's MAX adapters come with

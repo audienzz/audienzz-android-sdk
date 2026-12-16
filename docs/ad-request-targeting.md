@@ -73,8 +73,10 @@ Universal Creative) then serves it above AdX. All `hb_*` keys are left as Prebid
 - The creative id is the winning bid's `crid`, read from Prebid's bid response; no extra request.
 - Like `au_sdk`, the key is the SDK's: a publisher value is removed, and every request without an
   own-campaign win has it cleared.
-- Banners through `AudienzzAdViewHandler` only (remote banners, gallery ads and the bridges use
-  it). Interstitials, rewarded and multiformat ad units do not send it.
+- Banners through `AudienzzAdViewHandler` (remote banners, gallery ads and the bridges use it) and
+  interstitials through `AudienzzInterstitialAdHandler` (also `AudienzzRemoteConfigInterstitial`).
+  Rewarded and multiformat ad units do not send it. Interstitials need their own sponsorship line
+  item in GAM, on the interstitial ad units, with interstitial `hb_size` creative targeting.
 
 ## `au_bp` and `au_sm` (sizes per slot)
 
