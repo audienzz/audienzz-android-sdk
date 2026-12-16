@@ -1,6 +1,13 @@
 Audienzz Android SDK
 ========
 
+## What's new in 0.3.9
+
+- **Own campaigns can win in GAM on interstitials too.** A zero-price own creative that wins
+  Prebid now adds `au_mediationExcl=1` to the GAM request of `AudienzzInterstitialAdHandler` (and so
+  `AudienzzRemoteConfigInterstitial`), as for banners since 0.3.8. Needs a sponsorship line item on
+  the interstitial ad units targeting `au_mediationExcl=1`. See `docs/ad-request-targeting.md`.
+
 ## What's new in 0.3.8
 
 - **Anchor banners (`AudienzzAnchoredBannerView`).** A remote-config banner docked to the bottom or
@@ -39,11 +46,11 @@ Google Mobile Ads **app ID**. GAM ad-unit paths and Prebid placement IDs come fr
 repositories { mavenCentral() }
 
 dependencies {
-  implementation 'com.audienzz:sdk:0.3.8'
+  implementation 'com.audienzz:sdk:0.3.9'
 }
 ```
 
-This guide targets Android SDK **0.3.8** (minimum Android API **24**). Find releases on
+This guide targets Android SDK **0.3.9** (minimum Android API **24**). Find releases on
 [Maven Central](https://central.sonatype.com/artifact/com.audienzz/sdk). Add your
 GAM/AdMob app ID to `AndroidManifest.xml` as `com.google.android.gms.ads.APPLICATION_ID`.
 In GAM, leave each banner ad unit's **refresh rate unset**; Audienzz owns refresh.
@@ -240,7 +247,7 @@ repositories {
 }
 
 dependencies {
-  implementation 'com.audienzz:sdk:0.3.8'
+  implementation 'com.audienzz:sdk:0.3.9'
 }
 ```
 
