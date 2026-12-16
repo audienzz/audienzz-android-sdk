@@ -23,6 +23,7 @@ import org.audienzz.mobile.event.viewabilityStart
 import org.audienzz.mobile.event.viewabilitySuccess
 import org.audienzz.mobile.original.callbacks.AudienzzFullScreenContentCallback
 import org.audienzz.mobile.original.callbacks.AudienzzInterstitialAdLoadCallback
+import org.audienzz.mobile.targeting.OwnCampaigns
 import org.audienzz.mobile.util.AD_SERVER_BIDDER
 import org.audienzz.mobile.util.FullScreenViewabilityTimer
 import org.audienzz.mobile.util.HB_BIDDER_KEY
@@ -101,6 +102,8 @@ class AudienzzInterstitialAdHandler @JvmOverloads constructor(
             slotTargeting = adUnit.getSlotTargeting(),
         )
         if (!runPrebid) {
+            // No Prebid win, so never an own campaign: clears a publisher au_mediationExcl value.
+            OwnCampaigns.apply(request, bidder = null, priceBucket = null, creativeId = null)
             // No Prebid attempt happened. Keep Google's render funnel, without a synthetic noBid.
             resultCallback(null, request, connectCallbacks(adLoadCallback, fullScreenContentCallback,
                 RenderEconomics(bidderCode = AD_SERVER_BIDDER, auctionId = requestAuctionId,
@@ -113,9 +116,11 @@ class AudienzzInterstitialAdHandler @JvmOverloads constructor(
             // A real Prebid win always carries hb_bidder, so gate the win on it; otherwise it's a no-bid.
             val winningBidder = request.prebidKeyword(HB_BIDDER_KEY)
             var economics: RenderEconomics? = null
+            var winningCreativeId: String? = null
             if (resultCode == AudienzzResultCode.SUCCESS && winningBidder != null) {
                 prebidWinningBidder = winningBidder
                 val win = adUnit.getWinningBid()
+                winningCreativeId = win?.creativeId
                 economics = RenderEconomics(
                     bidderCode = winningBidder,
                     winnerBidderCode = winningBidder,
@@ -182,6 +187,14 @@ class AudienzzInterstitialAdHandler @JvmOverloads constructor(
                     auctionId = requestAuctionId,
                 )
             }
+            // A zero-price own campaign (publisher self-booking) gets au_mediationExcl=1 so GAM can serve
+            // it above AdX, as for banners; every other request has the key cleared. See OwnCampaigns.
+            OwnCampaigns.apply(
+                request,
+                bidder = prebidWinningBidder,
+                priceBucket = prebidWinningBidder?.let { request.prebidKeyword(HB_PB_KEY) },
+                creativeId = winningCreativeId,
+            )
             resultCallback(
                 resultCode,
                 request,
