@@ -5,6 +5,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
 import org.audienzz.mobile.AudienzzInterstitialAdUnit
+import org.audienzz.mobile.AudienzzPrebidMobile
 import org.audienzz.mobile.AudienzzResultCode
 import org.audienzz.mobile.AudienzzWinningBid
 import org.audienzz.mobile.original.callbacks.AudienzzInterstitialAdLoadCallback
@@ -34,6 +35,7 @@ class InterstitialOwnCampaignTest {
 
     @After fun tearDown() {
         OwnCampaigns.resetForTest()
+        AudienzzPrebidMobile.applyBackendMediationExclConfig(enabled = null)
         unmockkAll()
     }
 
@@ -74,6 +76,13 @@ class InterstitialOwnCampaignTest {
         assertNotNull(sent)
         assertEquals("1", sent!!.customTargeting.getString("au_mediationExcl"))
         assertEquals("0.00", sent.customTargeting.getString("hb_pb"))
+    }
+
+    @Test fun `the publisher config turns the key off on interstitials`() {
+        AudienzzPrebidMobile.applyBackendMediationExclConfig(enabled = false)
+        val off = gamRequest(pb = "2.55", publisher = mapOf("au_mediationExcl" to "1"))
+        assertNotNull("the request must still reach GAM", off)
+        assertNull(off!!.customTargeting.getString("au_mediationExcl"))
     }
 
     @Test fun `a priced Xandr win of a listed creative is tagged`() {
