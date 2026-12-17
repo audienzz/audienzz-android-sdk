@@ -3,7 +3,7 @@
 All notable changes to the Audienzz Android SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.3.10
 
 - **Own campaigns are tagged whatever their price (`au_mediationExcl=1`).** The key used to be set
   only for a zero-price win (`hb_pb=0.00`), so a priced own campaign still had to beat the GAM floor

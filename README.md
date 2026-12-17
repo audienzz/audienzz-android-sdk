@@ -1,6 +1,14 @@
 Audienzz Android SDK
 ========
 
+## What's new in 0.3.10
+
+- **Own campaigns are tagged whatever their price.** Any Xandr win whose creative is on the
+  mediation-excluded list now adds `au_mediationExcl=1` (banners and interstitials), not only a
+  zero-price one, so a priced own campaign is no longer blocked by the GAM floors.
+- **Backend switch `mediationExclEnabled`.** `false` in the publisher config turns the key off for
+  that publisher; absent or `true` keeps it on.
+
 ## What's new in 0.3.9
 
 - **Own campaigns can win in GAM on interstitials too.** A zero-price own creative that wins
@@ -46,11 +54,11 @@ Google Mobile Ads **app ID**. GAM ad-unit paths and Prebid placement IDs come fr
 repositories { mavenCentral() }
 
 dependencies {
-  implementation 'com.audienzz:sdk:0.3.9'
+  implementation 'com.audienzz:sdk:0.3.10'
 }
 ```
 
-This guide targets Android SDK **0.3.9** (minimum Android API **24**). Find releases on
+This guide targets Android SDK **0.3.10** (minimum Android API **24**). Find releases on
 [Maven Central](https://central.sonatype.com/artifact/com.audienzz/sdk). Add your
 GAM/AdMob app ID to `AndroidManifest.xml` as `com.google.android.gms.ads.APPLICATION_ID`.
 In GAM, leave each banner ad unit's **refresh rate unset**; Audienzz owns refresh.
@@ -247,7 +255,7 @@ repositories {
 }
 
 dependencies {
-  implementation 'com.audienzz:sdk:0.3.9'
+  implementation 'com.audienzz:sdk:0.3.10'
 }
 ```
 
