@@ -28,4 +28,10 @@ class SdkIdConfigTest {
         assertNull(json.decodeFromString<PublisherConfig>(
             json.encodeToString(PublisherConfig.serializer(), config(""))).sdkId)
     }
+
+    @Test fun mediationExclEnabledIsReadAndAbsentIsNull() {
+        assertNull(config("").mediationExclEnabled)
+        assertEquals(false, config(""""mediationExclEnabled":false,""").mediationExclEnabled)
+        assertEquals(true, config(""""mediationExclEnabled":true,""").mediationExclEnabled)
+    }
 }

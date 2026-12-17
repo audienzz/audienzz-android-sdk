@@ -13,6 +13,7 @@ import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import org.audienzz.mobile.AudienzzPrebidMobile
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -118,6 +119,8 @@ internal object OwnCampaigns {
      * web, which checks only the creative).
      */
     fun isOwnCampaign(bidder: String?, creativeId: String?): Boolean {
+        // A publisher config with mediationExclEnabled=false turns the key off for that publisher.
+        if (!AudienzzPrebidMobile.isMediationExclEnabled()) return false
         if (!bidder.equals(XANDR_BIDDER, ignoreCase = true)) return false
         if (creativeId.isNullOrEmpty()) return false
         return creativeId in ids

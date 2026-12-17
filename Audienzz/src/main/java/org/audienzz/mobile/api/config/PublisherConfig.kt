@@ -49,6 +49,13 @@ data class PublisherConfig(
     @SerialName("analyticsBatchSize")
     @Serializable(with = AnalyticsBatchSizeSerializer::class)
     val analyticsBatchSize: Int? = null,
+    /**
+     * Backend switch for `au_mediationExcl=1` (own campaigns served above AdX and the GAM floors).
+     * `false` → the key is never sent for this publisher (e.g. one whose own GAM sponsorships must
+     * not be overbooked). Absent/null → enabled.
+     */
+    @SerialName("mediationExclEnabled")
+    val mediationExclEnabled: Boolean? = null,
 )
 
 /**

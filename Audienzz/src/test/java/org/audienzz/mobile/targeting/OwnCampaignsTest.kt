@@ -1,6 +1,7 @@
 package org.audienzz.mobile.targeting
 
 import com.google.android.gms.ads.admanager.AdManagerAdRequest
+import org.audienzz.mobile.AudienzzPrebidMobile
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +39,7 @@ class OwnCampaignsTest {
     fun tearDown() {
         OwnCampaigns.clock = System::currentTimeMillis
         OwnCampaigns.resetForTest()
+        AudienzzPrebidMobile.applyBackendMediationExclConfig(enabled = null)
     }
 
     private fun request(vararg keys: Pair<String, String>): AdManagerAdRequest {
@@ -62,6 +64,19 @@ class OwnCampaignsTest {
         assertFalse(OwnCampaigns.isOwnCampaign(null, null))
         assertFalse(OwnCampaigns.isOwnCampaign("appnexus", null))
         assertTrue(OwnCampaigns.isOwnCampaign("AppNexus", own))
+    }
+
+    @Test
+    fun `the publisher config can turn the key off`() {
+        AudienzzPrebidMobile.applyBackendMediationExclConfig(enabled = false)
+        val off = request("au_mediationExcl" to "1")
+        OwnCampaigns.apply(off, "appnexus", own)
+        assertNull("off: never sent, a publisher value included", off.customTargeting.getString("au_mediationExcl"))
+
+        AudienzzPrebidMobile.applyBackendMediationExclConfig(enabled = true)
+        val on = request()
+        OwnCampaigns.apply(on, "appnexus", own)
+        assertEquals("1", on.customTargeting.getString("au_mediationExcl"))
     }
 
     /** Le Nouvelliste: an own campaign at 2.56 CHF won Xandr but fell below the 3.25 CHF GAM floor. */

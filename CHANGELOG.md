@@ -10,6 +10,9 @@ adheres to [Semantic Versioning](https://semver.org/).
   through the regular Prebid line items, and lost (Le Nouvelliste: 2.56 CHF below a 3.25 CHF floor,
   0 of 32 delivered). Now any Xandr win whose creative is on the mediation-excluded list is tagged,
   on banners and interstitials, as htag does on web. Nothing changes in GAM.
+- **Backend switch `mediationExclEnabled`.** A publisher config with `"mediationExclEnabled": false`
+  never sends `au_mediationExcl` (for a publisher whose own GAM sponsorships must not be
+  overbooked). Absent or `true` → on, so nothing changes until the backend sets it.
 
 ## 0.3.9
 

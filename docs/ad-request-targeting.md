@@ -74,6 +74,11 @@ floors. All `hb_*` keys are left as Prebid set them.
 - The creative id is the winning bid's `crid`, read from Prebid's bid response; no extra request.
 - Like `au_sdk`, the key is the SDK's: a publisher value is removed, and every request without an
   own-campaign win has it cleared.
+- Per publisher it can be switched off in the backend: `"mediationExclEnabled": false` at the top
+  level of the publisher config (`GET …/publishers/{id}`) means the key is never sent (and, on iOS,
+  no creative id lookup is made). Absent or `true` → on. The key changes delivery only where a GAM
+  line item targets it, so switching it off matters for a publisher whose own GAM sponsorships
+  would otherwise be overbooked.
 - Banners through `AudienzzAdViewHandler` (remote banners, gallery ads and the bridges use it) and
   interstitials through `AudienzzInterstitialAdHandler` (also `AudienzzRemoteConfigInterstitial`).
   Rewarded and multiformat ad units do not send it. Interstitials need their own sponsorship line
