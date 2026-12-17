@@ -103,7 +103,7 @@ class AudienzzInterstitialAdHandler @JvmOverloads constructor(
         )
         if (!runPrebid) {
             // No Prebid win, so never an own campaign: clears a publisher au_mediationExcl value.
-            OwnCampaigns.apply(request, bidder = null, priceBucket = null, creativeId = null)
+            OwnCampaigns.apply(request, bidder = null, creativeId = null)
             // No Prebid attempt happened. Keep Google's render funnel, without a synthetic noBid.
             resultCallback(null, request, connectCallbacks(adLoadCallback, fullScreenContentCallback,
                 RenderEconomics(bidderCode = AD_SERVER_BIDDER, auctionId = requestAuctionId,
@@ -187,14 +187,10 @@ class AudienzzInterstitialAdHandler @JvmOverloads constructor(
                     auctionId = requestAuctionId,
                 )
             }
-            // A zero-price own campaign (publisher self-booking) gets au_mediationExcl=1 so GAM can serve
-            // it above AdX, as for banners; every other request has the key cleared. See OwnCampaigns.
-            OwnCampaigns.apply(
-                request,
-                bidder = prebidWinningBidder,
-                priceBucket = prebidWinningBidder?.let { request.prebidKeyword(HB_PB_KEY) },
-                creativeId = winningCreativeId,
-            )
+            // An own campaign (publisher self-booking, any price) gets au_mediationExcl=1 so GAM can
+            // serve it above AdX and the floors, as for banners; every other request has the key
+            // cleared. See OwnCampaigns.
+            OwnCampaigns.apply(request, bidder = prebidWinningBidder, creativeId = winningCreativeId)
             resultCallback(
                 resultCode,
                 request,

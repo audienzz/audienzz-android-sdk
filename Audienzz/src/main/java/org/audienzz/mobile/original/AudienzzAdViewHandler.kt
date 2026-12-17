@@ -1504,14 +1504,9 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         renderAuctionId = currentAuctionId
         watchGoogleLoad(load)
         setEventsListenerToAdView()
-        // A zero-price own campaign (publisher self-booking) gets au_mediationExcl=1 so GAM can serve it
-        // above AdX; every other request has the key cleared. See OwnCampaigns.
-        OwnCampaigns.apply(
-            request,
-            bidder = prebidWinningBidder,
-            priceBucket = prebidWinningBidder?.let { request.prebidKeyword(HB_PB_KEY) },
-            creativeId = lastWinningBid?.creativeId,
-        )
+        // An own campaign (publisher self-booking, any price) gets au_mediationExcl=1 so GAM can serve
+        // it above AdX and the floors; every other request has the key cleared. See OwnCampaigns.
+        OwnCampaigns.apply(request, bidder = prebidWinningBidder, creativeId = lastWinningBid?.creativeId)
         // Only a real Prebid win can render a Prebid creative; prebidWinningBidder is set for one.
         creativeSizer.beginLoad(prebidWinningBidder?.let { request.prebidKeyword(HB_SIZE_KEY) })
         callback.invoke(request, resultCode)

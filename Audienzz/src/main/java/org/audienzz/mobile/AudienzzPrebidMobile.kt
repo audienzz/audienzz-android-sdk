@@ -85,6 +85,25 @@ object AudienzzPrebidMobile {
         backendPpidEnabled = ppidEnabled
     }
 
+    @Volatile
+    private var backendMediationExclEnabled: Boolean? = null
+
+    /**
+     * Whether `au_mediationExcl=1` may be sent for own campaigns. Backend-controlled
+     * (`mediationExclEnabled` in the publisher config); absent → enabled. No app-facing setter.
+     */
+    internal fun isMediationExclEnabled(): Boolean = backendMediationExclEnabled ?: true
+
+    /**
+     * Applies the publisher config's `mediationExclEnabled` switch. Called during remote init, and
+     * by the Flutter bridge, which fetches the publisher config in Dart. Not part of the documented
+     * app-facing API.
+     */
+    @JvmStatic
+    fun applyBackendMediationExclConfig(enabled: Boolean?) {
+        backendMediationExclEnabled = enabled
+    }
+
     /** For bridges that fetch publisher configuration themselves; no app-facing tuning API. */
     @JvmStatic
     fun applyBackendAnalyticsConfig(batchSize: Int?) {
@@ -724,6 +743,7 @@ object AudienzzPrebidMobile {
                 publisherConfig?.sdkId?.let { org.audienzz.mobile.event.AnalyticsContext.setPublisherId(it) }
                 backendSmartRefreshV2 = publisherConfig?.smartRefreshV2
                 applyBackendPpidConfig(ppidEnabled = publisherConfig?.ppidEnabled)
+                applyBackendMediationExclConfig(enabled = publisherConfig?.mediationExclEnabled)
 
                 val baseUrl = publisherConfig?.prebidServerConfig?.url ?: audienzzHost.hostUrl
                 val prebidServerUrl = if (isPbsDebug) {

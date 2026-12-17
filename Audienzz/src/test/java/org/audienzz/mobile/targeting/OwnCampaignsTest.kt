@@ -1,6 +1,7 @@
 package org.audienzz.mobile.targeting
 
 import com.google.android.gms.ads.admanager.AdManagerAdRequest
+import org.audienzz.mobile.AudienzzPrebidMobile
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,9 +13,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * `au_mediationExcl=1` is a contract with ad-ops: a GAM sponsorship line item targets it to serve zero-price
- * own campaigns (publisher self-bookings) above AdX. Getting it wrong either hides those campaigns
- * (today's bug) or lets any zero bid beat AdX.
+ * `au_mediationExcl=1` is a contract with ad-ops: a GAM sponsorship line item targets it to serve
+ * own campaigns (publisher self-bookings, any price) above AdX and the GAM floors. Getting it wrong
+ * either hides those campaigns or lets any Xandr bid beat AdX.
  */
 @RunWith(RobolectricTestRunner::class)
 class OwnCampaignsTest {
@@ -38,6 +39,7 @@ class OwnCampaignsTest {
     fun tearDown() {
         OwnCampaigns.clock = System::currentTimeMillis
         OwnCampaigns.resetForTest()
+        AudienzzPrebidMobile.applyBackendMediationExclConfig(enabled = null)
     }
 
     private fun request(vararg keys: Pair<String, String>): AdManagerAdRequest {
@@ -47,9 +49,9 @@ class OwnCampaignsTest {
     }
 
     @Test
-    fun `zero-price Xandr win of a listed creative is tagged`() {
+    fun `a zero-price Xandr win of a listed creative is tagged`() {
         val request = request("hb_pb" to "0.00", "hb_bidder" to "appnexus")
-        OwnCampaigns.apply(request, "appnexus", "0.00", own)
+        OwnCampaigns.apply(request, "appnexus", own)
         assertEquals("1", request.customTargeting.getString("au_mediationExcl"))
         // Prebid's own keys are untouched.
         assertEquals("0.00", request.customTargeting.getString("hb_pb"))
@@ -57,18 +59,39 @@ class OwnCampaignsTest {
 
     @Test
     fun `other wins are not tagged`() {
-        assertFalse(OwnCampaigns.isOwnCampaign("appnexus", "0.00", "123"))
-        assertFalse(OwnCampaigns.isOwnCampaign("appnexus", "1.20", own))
-        assertFalse(OwnCampaigns.isOwnCampaign("rubicon", "0.00", own))
-        assertFalse(OwnCampaigns.isOwnCampaign(null, null, null))
-        assertFalse(OwnCampaigns.isOwnCampaign("appnexus", "0.00", null))
-        assertTrue(OwnCampaigns.isOwnCampaign("AppNexus", "0.00", own))
+        assertFalse(OwnCampaigns.isOwnCampaign("appnexus", "123"))
+        assertFalse(OwnCampaigns.isOwnCampaign("rubicon", own))
+        assertFalse(OwnCampaigns.isOwnCampaign(null, null))
+        assertFalse(OwnCampaigns.isOwnCampaign("appnexus", null))
+        assertTrue(OwnCampaigns.isOwnCampaign("AppNexus", own))
+    }
+
+    @Test
+    fun `the publisher config can turn the key off`() {
+        AudienzzPrebidMobile.applyBackendMediationExclConfig(enabled = false)
+        val off = request("au_mediationExcl" to "1")
+        OwnCampaigns.apply(off, "appnexus", own)
+        assertNull("off: never sent, a publisher value included", off.customTargeting.getString("au_mediationExcl"))
+
+        AudienzzPrebidMobile.applyBackendMediationExclConfig(enabled = true)
+        val on = request()
+        OwnCampaigns.apply(on, "appnexus", own)
+        assertEquals("1", on.customTargeting.getString("au_mediationExcl"))
+    }
+
+    /** Le Nouvelliste: an own campaign at 2.56 CHF won Xandr but fell below the 3.25 CHF GAM floor. */
+    @Test
+    fun `a priced Xandr win of a listed creative is tagged`() {
+        val request = request("hb_pb" to "2.55", "hb_bidder" to "appnexus")
+        OwnCampaigns.apply(request, "appnexus", own)
+        assertEquals("1", request.customTargeting.getString("au_mediationExcl"))
+        assertEquals("2.55", request.customTargeting.getString("hb_pb"))
     }
 
     @Test
     fun `a stale or publisher-set key is cleared`() {
         val request = request("au_mediationExcl" to "1")
-        OwnCampaigns.apply(request, "appnexus", "3.50", own)
+        OwnCampaigns.apply(request, "appnexus", "123")
         assertNull(request.customTargeting.getString("au_mediationExcl"))
     }
 
@@ -81,7 +104,7 @@ class OwnCampaignsTest {
         nextBody = null // network failure
         OwnCampaigns.refreshIfStale()
         assertEquals(1, fetches)
-        assertTrue(OwnCampaigns.isOwnCampaign("appnexus", "0.00", own))
+        assertTrue(OwnCampaigns.isOwnCampaign("appnexus", own))
 
         // A failure is not retried before the retry interval.
         OwnCampaigns.refreshIfStale()
@@ -91,8 +114,8 @@ class OwnCampaignsTest {
         nextBody = "[111, 222]"
         OwnCampaigns.refreshIfStale()
         assertEquals(2, fetches)
-        assertTrue(OwnCampaigns.isOwnCampaign("appnexus", "0.00", "111"))
-        assertFalse(OwnCampaigns.isOwnCampaign("appnexus", "0.00", own))
+        assertTrue(OwnCampaigns.isOwnCampaign("appnexus", "111"))
+        assertFalse(OwnCampaigns.isOwnCampaign("appnexus", own))
     }
 
     @Test

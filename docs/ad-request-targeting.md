@@ -60,11 +60,12 @@ these counters; keep GAM automatic refresh unset, as required by the SDK-owned r
 ## `au_mediationExcl` (own campaigns)
 
 Publisher self-bookings and other own campaigns (Xandr line items with priority >= 17, or
-roadblocks) bid at a price of zero, so Prebid sends `hb_pb=0.00` and the 0.00 Prebid line item
-loses to AdX in GAM. When the winning Prebid bid is a zero-price Xandr (`appnexus`) bid whose
-creative is on the mediation-excluded list, the SDK adds `au_mediationExcl=1` to the GAM request; a GAM
-sponsorship line item targeting `au_mediationExcl=1` (with `hb_size` creative targeting and the Prebid
-Universal Creative) then serves it above AdX. All `hb_*` keys are left as Prebid set them.
+roadblocks) win Xandr but can lose in GAM: at a price of zero (`hb_pb=0.00`) to AdX, and at any price
+to the GAM floor prices. When the winning Prebid bid is a Xandr (`appnexus`) bid whose creative is
+on the mediation-excluded list, **whatever its price**, the SDK adds `au_mediationExcl=1` to the GAM
+request (as htag does on web); a GAM sponsorship line item targeting `au_mediationExcl=1` (with
+`hb_size` creative targeting and the Prebid Universal Creative) then serves it above AdX and the
+floors. All `hb_*` keys are left as Prebid set them.
 
 - The list is the one htag uses for `excludedMediations.creativeIds`:
   `GET https://api.adnz.co/api/ws-appnexus-proxy/creatives/mediation-excluded` (JSON array of Xandr
@@ -73,6 +74,11 @@ Universal Creative) then serves it above AdX. All `hb_*` keys are left as Prebid
 - The creative id is the winning bid's `crid`, read from Prebid's bid response; no extra request.
 - Like `au_sdk`, the key is the SDK's: a publisher value is removed, and every request without an
   own-campaign win has it cleared.
+- Per publisher it can be switched off in the backend: `"mediationExclEnabled": false` at the top
+  level of the publisher config (`GET …/publishers/{id}`) means the key is never sent (and, on iOS,
+  no creative id lookup is made). Absent or `true` → on. The key changes delivery only where a GAM
+  line item targets it, so switching it off matters for a publisher whose own GAM sponsorships
+  would otherwise be overbooked.
 - Banners through `AudienzzAdViewHandler` (remote banners, gallery ads and the bridges use it) and
   interstitials through `AudienzzInterstitialAdHandler` (also `AudienzzRemoteConfigInterstitial`).
   Rewarded and multiformat ad units do not send it. Interstitials need their own sponsorship line
