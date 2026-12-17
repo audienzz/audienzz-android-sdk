@@ -19,12 +19,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Publisher self-bookings and other "own" campaigns (Xandr line items with priority >= 17 or
- * roadblocks) bid at a price of zero, so Prebid sends `hb_pb=0.00` and the 0.00 Prebid line item in
- * GAM loses to AdX — the campaign wins Xandr but never shows.
+ * roadblocks) win Xandr but can lose in GAM: at a price of zero (`hb_pb=0.00`) to AdX, and at any
+ * price to the GAM floor prices.
  *
  * On web, htag removes these creatives from mediation via the same list. The SDK instead marks the
- * GAM request with [KEY]`=1` when such a creative wins, so a sponsorship line item in GAM targeting
- * that key serves the Prebid creative above AdX. All `hb_*` keys stay as they are.
+ * GAM request with [KEY]`=1` when such a creative wins, whatever its price, so a sponsorship line
+ * item in GAM targeting that key serves the Prebid creative above AdX and the floors. All `hb_*` keys stay as they are.
  *
  * The list is global (not per publisher), served by ws-appnexus-proxy as a JSON array of Xandr
  * creative ids, and rebuilt server-side every 30 minutes. It is kept in memory and on disk and
@@ -44,13 +44,6 @@ internal object OwnCampaigns {
 
     /** The list holds Xandr creative ids, so only an `appnexus` win can match it. */
     private const val XANDR_BIDDER = "appnexus"
-
-    /**
-     * Only a zero-price win needs help: a priced own campaign already competes in GAM through the
-     * regular Prebid line items. Keeping the same rule as iOS (which has to look the creative id up
-     * in the Prebid cache) keeps both platforms tagging the same auctions.
-     */
-    private const val ZERO_PRICE_BUCKET = "0.00"
 
     private const val TAG = "AudienzzOwnCampaigns"
     private const val PREFS = "audienzz_own_campaigns"
@@ -119,10 +112,13 @@ internal object OwnCampaigns {
         }
     }
 
-    /** True when this Prebid win is an own campaign that needs [KEY] to compete in GAM. */
-    fun isOwnCampaign(bidder: String?, priceBucket: String?, creativeId: String?): Boolean {
+    /**
+     * True when this Prebid win is an own campaign that needs [KEY] to serve in GAM, whatever its
+     * price: a zero-price one loses to AdX and a priced one can fall below the GAM floor (as htag on
+     * web, which checks only the creative).
+     */
+    fun isOwnCampaign(bidder: String?, creativeId: String?): Boolean {
         if (!bidder.equals(XANDR_BIDDER, ignoreCase = true)) return false
-        if (priceBucket != ZERO_PRICE_BUCKET) return false
         if (creativeId.isNullOrEmpty()) return false
         return creativeId in ids
     }
@@ -132,11 +128,11 @@ internal object OwnCampaigns {
      * Always clears first: the key is SDK-owned, so neither a publisher value nor a previous
      * auction's value may survive.
      */
-    fun apply(request: AdManagerAdRequest, bidder: String?, priceBucket: String?, creativeId: String?) {
+    fun apply(request: AdManagerAdRequest, bidder: String?, creativeId: String?) {
         refreshIfStale()
         val targeting = request.customTargeting
         targeting.remove(KEY)
-        if (isOwnCampaign(bidder, priceBucket, creativeId)) {
+        if (isOwnCampaign(bidder, creativeId)) {
             targeting.putString(KEY, VALUE)
             Log.d(TAG, "Own campaign won (creative $creativeId): $KEY=$VALUE")
         }

@@ -60,11 +60,12 @@ these counters; keep GAM automatic refresh unset, as required by the SDK-owned r
 ## `au_mediationExcl` (own campaigns)
 
 Publisher self-bookings and other own campaigns (Xandr line items with priority >= 17, or
-roadblocks) bid at a price of zero, so Prebid sends `hb_pb=0.00` and the 0.00 Prebid line item
-loses to AdX in GAM. When the winning Prebid bid is a zero-price Xandr (`appnexus`) bid whose
-creative is on the mediation-excluded list, the SDK adds `au_mediationExcl=1` to the GAM request; a GAM
-sponsorship line item targeting `au_mediationExcl=1` (with `hb_size` creative targeting and the Prebid
-Universal Creative) then serves it above AdX. All `hb_*` keys are left as Prebid set them.
+roadblocks) win Xandr but can lose in GAM: at a price of zero (`hb_pb=0.00`) to AdX, and at any price
+to the GAM floor prices. When the winning Prebid bid is a Xandr (`appnexus`) bid whose creative is
+on the mediation-excluded list, **whatever its price**, the SDK adds `au_mediationExcl=1` to the GAM
+request (as htag does on web); a GAM sponsorship line item targeting `au_mediationExcl=1` (with
+`hb_size` creative targeting and the Prebid Universal Creative) then serves it above AdX and the
+floors. All `hb_*` keys are left as Prebid set them.
 
 - The list is the one htag uses for `excludedMediations.creativeIds`:
   `GET https://api.adnz.co/api/ws-appnexus-proxy/creatives/mediation-excluded` (JSON array of Xandr

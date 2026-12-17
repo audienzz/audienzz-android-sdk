@@ -3,6 +3,14 @@
 All notable changes to the Audienzz Android SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Own campaigns are tagged whatever their price (`au_mediationExcl=1`).** The key used to be set
+  only for a zero-price win (`hb_pb=0.00`), so a priced own campaign still had to beat the GAM floor
+  through the regular Prebid line items, and lost (Le Nouvelliste: 2.56 CHF below a 3.25 CHF floor,
+  0 of 32 delivered). Now any Xandr win whose creative is on the mediation-excluded list is tagged,
+  on banners and interstitials, as htag does on web. Nothing changes in GAM.
+
 ## 0.3.9
 
 - **Own campaigns can win in GAM on interstitials too (`au_mediationExcl=1`).** A zero-price Xandr win

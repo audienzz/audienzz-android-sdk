@@ -19,7 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * Interstitials send `au_mediationExcl=1` under the same rule as banners: a zero-price Xandr win of
+ * Interstitials send `au_mediationExcl=1` under the same rule as banners: a Xandr win (any price) of
  * a creative on the mediation-excluded list, and never otherwise (a publisher value included).
  */
 @RunWith(RobolectricTestRunner::class)
@@ -69,21 +69,24 @@ class InterstitialOwnCampaignTest {
         return sent
     }
 
-    @Test fun `zero-price Xandr win of a listed creative is tagged`() {
+    @Test fun `Xandr win of a listed creative is tagged`() {
         val sent = gamRequest()
         assertNotNull(sent)
         assertEquals("1", sent!!.customTargeting.getString("au_mediationExcl"))
         assertEquals("0.00", sent.customTargeting.getString("hb_pb"))
     }
 
-    @Test fun `unlisted, priced and non-Xandr wins are not tagged`() {
+    @Test fun `a priced Xandr win of a listed creative is tagged`() {
+        assertEquals("1", gamRequest(pb = "2.55")!!.customTargeting.getString("au_mediationExcl"))
+    }
+
+    @Test fun `unlisted and non-Xandr wins are not tagged`() {
         assertNull(gamRequest(creativeId = "123")!!.customTargeting.getString("au_mediationExcl"))
-        assertNull(gamRequest(pb = "1.20")!!.customTargeting.getString("au_mediationExcl"))
         assertNull(gamRequest(bidder = "rubicon")!!.customTargeting.getString("au_mediationExcl"))
     }
 
     @Test fun `a publisher value never travels`() {
-        val priced = gamRequest(pb = "2.00", publisher = mapOf("au_mediationExcl" to "1"))
+        val priced = gamRequest(pb = "2.00", creativeId = "123", publisher = mapOf("au_mediationExcl" to "1"))
         assertNull(priced!!.customTargeting.getString("au_mediationExcl"))
         val noBid = gamRequest(bidder = null, publisher = mapOf("au_mediationExcl" to "1"))
         assertNull(noBid!!.customTargeting.getString("au_mediationExcl"))
