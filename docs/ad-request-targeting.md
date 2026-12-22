@@ -177,9 +177,8 @@ backend sends it, slot key-values come from the app only.*
 Keys may not contain `,` or `=` (they would break the string) and are dropped; a value with commas
 is split into several values, as global targeting does.
 
-*Open question:* whether Xandr matches its line-item key-value targeting on `app.content.keywords`
-in app requests is not yet confirmed. Check with a request capture and Xandr debug before relying on
-it.
+Xandr matches its line-item key-value targeting on `app.content.keywords` in app requests
+(confirmed December 2026): a line item booked on a key-value also serves app requests that send it.
 
 ## Internal extension point
 
