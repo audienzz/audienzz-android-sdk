@@ -48,6 +48,9 @@ android {
 
 dependencies {
     implementation project(':Audienzz')
+    // Teads mediation (opt-in module): Teads serves only where Ad Manager has the Teads custom event
+    // for the ad unit, targeted on au_teads=1, and the ad config does not set mediation.teads.enabled = false.
+    implementation project(':AudienzzTeads')
 
     // Standard libraries
     implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:$kotlin_version"

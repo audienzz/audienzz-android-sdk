@@ -150,6 +150,25 @@ interstitial or a reported overlay. Hidden time does not count; returning resume
 time. With `7`, the next request starts after **seven eligible seconds**, then needs time to load.
 Navigation/foreground/interstitial recovery is separate from this timer. See [Smart Refresh](#smart-refresh).
 
+#### Optional: Teads mediation
+
+Teads Media (outstream video) can serve into remote banner slots through Ad Manager. Add Teads'
+repository and the module; nothing else is required:
+
+```kotlin
+// settings.gradle(.kts)
+maven("https://teads.jfrog.io/artifactory/SDKAndroid-maven-prod")
+
+// app/build.gradle(.kts)
+implementation("com.audienzz:sdk-teads:<same version as com.audienzz:sdk>")
+
+// Recommended: the article on screen, for Teads' brand safety. Set it before the page's ads load.
+AudienzzTeads.articleUrl = "https://example.com/article/123"
+```
+
+Ad Manager setup, the ad config switch and what the SDK does are in
+[docs/teads-mediation.md](docs/teads-mediation.md).
+
 ### 5. Show an interstitial
 
 Retain one owner per placement in a field. Construct it with the host Activity's context:

@@ -26,7 +26,12 @@ import kotlinx.coroutines.withContext
 import org.audienzz.mobile.addentum.AudienzzAdViewUtils
 import org.audienzz.mobile.api.config.RemoteAdSize
 import org.audienzz.mobile.api.config.RemoteAdUnitConfig
+import org.audienzz.mobile.api.config.mediationEnabled
 import org.audienzz.mobile.di.MainComponent
+import org.audienzz.mobile.mediation.AudienzzBannerMediationPartner
+import org.audienzz.mobile.mediation.AudienzzMediationSlot
+import org.audienzz.mobile.mediation.AudienzzMediationSlotBinding
+import org.audienzz.mobile.mediation.MediationPartners
 import org.audienzz.mobile.original.AudienzzAdViewHandler
 import org.audienzz.mobile.slot.SlotDistanceZones
 import org.audienzz.mobile.targeting.SlotTargeting
@@ -36,6 +41,8 @@ import org.audienzz.mobile.util.addDistanceListener
 import org.audienzz.mobile.util.pxToDp
 import java.util.UUID
 import kotlin.math.abs
+
+private typealias MediationBinding = Pair<AudienzzBannerMediationPartner, AudienzzMediationSlotBinding>
 
 @SuppressLint("ViewConstructor")
 @Suppress("TooManyFunctions")
@@ -153,6 +160,23 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
 
     /** The ad config the current slot was built from, kept to rebuild it after a clear. */
     private var currentConfig: RemoteAdUnitConfig? = null
+
+    // ── Mediation partners (optional modules, e.g. com.audienzz:sdk-teads) ─────────────────────
+
+    /** The partners attached to the current ad view, each with its binding. */
+    private var mediationBindings: List<MediationBinding> = emptyList()
+
+    /** The ad view's layout size before a partner sized it to its creative; null while unsized. */
+    private var partnerRestoreSize: Pair<Int, Int>? = null
+
+    /** A partner's view placed next to the ad ([AudienzzMediationSlot.setCompanionView]). */
+    private var mediationCompanionView: View? = null
+
+    /**
+     * A partner sized the slot since the current request went out. Counts the fill as the
+     * partner's even when Google reports a custom event under a generic adapter class name.
+     */
+    private var partnerSizedThisLoad = false
     private var slotDistanceSettings: SlotDistanceSettings? = null
     private var slotZones: SlotDistanceZones? = null
     private var removeDistanceListener: (() -> Unit)? = null
@@ -207,6 +231,7 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         adViewHandler = null
         pendingScreenKey = null
         adUnit = null
+        releaseMediation()
         adView?.destroy()
         adView = null
         removeAllViews()
@@ -540,6 +565,7 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         adViewHandler?.destroy()
         adViewHandler = null
         adUnit = null
+        releaseMediation()
         adView?.destroy()
         adView = null
         removeAllViews()
@@ -674,6 +700,18 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             ),
         )
 
+        val partners = MediationPartners.active { config.mediationEnabled(it) }
+        val bindings = partners.map { it to it.attach(mediationSlot(adViewLocal)) }
+        mediationBindings = bindings
+        if (partners.isNotEmpty()) {
+            AudienzzDiagnostics.log(
+                "mediation",
+                "slot",
+                "slot" to adConfigId,
+                "partners" to partners.joinToString(",") { it.name },
+            )
+        }
+
         val parameters = AudienzzBannerParameters().apply {
             api = listOf(
                 AudienzzSignals.Api.MRAID_1,
@@ -705,7 +743,7 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
             listOfNotNull(
                 fit.breakpoint?.let { BREAKPOINT_KEY to it },
                 fit.ruleMinWidthDp?.let { SIZE_MAPPING_KEY to it.toString() },
-            ).toMap(),
+            ).toMap() + partners.associate { MediationPartners.targetingKey(it) to "1" },
         )
         adUnitLocal.slotTargeting = slotTargeting
         adUnit = adUnitLocal
@@ -720,6 +758,12 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         if (continuesSlot) handler.markContinuesSlot()
         handler.headerBiddingEnabled = headerBidding
         handler.resizeToPrebidCreative = config.config.resizeToPrebidCreative ?: true
+        if (bindings.isNotEmpty()) {
+            handler.requestDecorator = { builder ->
+                partnerSizedThisLoad = false
+                bindings.forEach { (_, binding) -> binding.decorate(builder) }
+            }
+        }
         handler.creativeSizer.onResized = { size ->
             if (adViewHandler === handler) onAdSizeChanged?.invoke(size)
         }
@@ -745,6 +789,97 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         }
         handler.enableSmartRefresh()
         if (!continuesSlot) startSlotDistanceMonitor(config)
+    }
+
+    // ── Mediation partners ─────────────────────────────────────────────────────────────────────
+
+    /** What a partner may do to the slot while [ad] is this view's ad view. */
+    private fun mediationSlot(ad: AdManagerAdView) = object : AudienzzMediationSlot {
+        override val context: Context get() = this@AudienzzRemoteBannerView.context
+        override val adUnitPath: String? get() = ad.adUnitId
+
+        override fun resizeToRatio(heightForWidthPx: (Int) -> Int) {
+            if (adView === ad) applyPartnerRatio(ad, heightForWidthPx, retryAfterLayout = true)
+        }
+
+        override fun setCompanionView(view: View) {
+            if (adView !== ad) return
+            mediationCompanionView?.let { removeView(it) }
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            // Behind the ad view, over the whole slot: the partner measures the slot's visibility.
+            addView(view, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            mediationCompanionView = view
+        }
+    }
+
+    /**
+     * Sizes [ad] to a partner's creative: the slot's full width, the height the partner computes
+     * for it. A partner creative (Teads Media) has no fixed size: its aspect ratio arrives with the
+     * ad and may change while it plays.
+     */
+    private fun applyPartnerRatio(
+        ad: AdManagerAdView,
+        heightForWidthPx: (Int) -> Int,
+        retryAfterLayout: Boolean,
+    ) {
+        val available = width - paddingLeft - paddingRight
+        if (available <= 0) {
+            // Not laid out yet: once, after the next layout pass.
+            if (retryAfterLayout) {
+                post { if (adView === ad) applyPartnerRatio(ad, heightForWidthPx, false) }
+            }
+            return
+        }
+        val height = heightForWidthPx(available).coerceAtLeast(0)
+        val params = ad.layoutParams as? LayoutParams ?: return
+        if (partnerRestoreSize == null) partnerRestoreSize = params.width to params.height
+        if (params.width != LayoutParams.MATCH_PARENT || params.height != height) {
+            params.width = LayoutParams.MATCH_PARENT
+            params.height = height
+            ad.layoutParams = params
+        }
+        ad.minimumHeight = 0
+        partnerSizedThisLoad = true
+        val density = resources.displayMetrics.density
+        val size = AdSize((available / density).toInt(), (height / density).toInt())
+        AudienzzDiagnostics.log(
+            "mediation",
+            "resize",
+            "slot" to adConfigId,
+            "widthDp" to size.width,
+            "heightDp" to size.height,
+        )
+        if (adViewHandler != null) onAdSizeChanged?.invoke(size)
+    }
+
+    /** A fill: a source other than a partner gets the ad view's own size back. */
+    private fun onMediationFill() {
+        if (mediationBindings.isEmpty()) return
+        val ad = adView ?: return
+        val winner = MediationPartners.winner(ad.responseInfo)
+        AudienzzDiagnostics.log(
+            "mediation",
+            "fill",
+            "slot" to adConfigId,
+            "source" to (winner?.name ?: ad.responseInfo?.loadedAdapterResponseInfo?.adSourceName),
+            "adapter" to ad.responseInfo?.loadedAdapterResponseInfo?.adapterClassName,
+        )
+        if (winner != null || partnerSizedThisLoad) return
+        val restore = partnerRestoreSize ?: return
+        partnerRestoreSize = null
+        val params = ad.layoutParams as? LayoutParams ?: return
+        params.width = restore.first
+        params.height = restore.second
+        ad.layoutParams = params
+    }
+
+    /** Detaches the partners from the ad view that is about to go. */
+    private fun releaseMediation() {
+        mediationBindings.forEach { (_, binding) -> binding.release() }
+        mediationBindings = emptyList()
+        partnerRestoreSize = null
+        partnerSizedThisLoad = false
+        mediationCompanionView = null
     }
 
     // ── Distance-driven slot behaviour (ad config clearDistanceDp / refreshOnReturn*) ──────────
@@ -851,6 +986,7 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
         override fun onAdLoaded() {
             super.onAdLoaded()
             Log.d(TAG, "onAdLoaded")
+            onMediationFill()
             adView?.minimumHeight = 0
             if (clearedPlaceholderHeightPx != null) {
                 clearedPlaceholderHeightPx = null

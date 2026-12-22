@@ -7,6 +7,9 @@ nmcp = "0.0.7"
 prebid = "3.3.1"
 # GMS
 gms-ads = "25.1.0"
+# Teads inApp SDK + its Google Mobile Ads adapter (optional AudienzzTeads module). Served from Teads'
+# own Maven repository (teads.jfrog.io), which every app using the module must add.
+teads = "6.3.0"
 # kotlin
 kotlin = "2.2.0"
 kotlin-coroutines = "1.8.1"
@@ -46,6 +49,8 @@ prebid-max-adapters = { module = "org.prebid:prebid-mobile-sdk-max-adapters", ve
 prebid-gam-event-handlers = { module = "org.prebid:prebid-mobile-sdk-gam-event-handlers", version.ref = "prebid" }
 # GMS
 gms-ads = { module = "com.google.android.gms:play-services-ads", version.ref = "gms-ads" }
+teads-sdk = { module = "tv.teads.sdk.android:sdk", version.ref = "teads" }
+teads-admob-adapter = { module = "tv.teads.sdk.android:admobadapter", version.ref = "teads" }
 # kotlin
 kotlin-bom = { module = "org.jetbrains.kotlin:kotlin-bom", version.ref = "kotlin" }
 kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib" }
