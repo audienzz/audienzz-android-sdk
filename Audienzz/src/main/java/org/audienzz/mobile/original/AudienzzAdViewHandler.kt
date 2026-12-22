@@ -173,6 +173,12 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
 
     internal val creativeSizer = PrebidCreativeSizer(adView)
 
+    /**
+     * Runs on the retained request builder before every auction's request is built: mediation
+     * partners add their network extras here (see `AudienzzBannerMediationPartner`).
+     */
+    internal var requestDecorator: ((AdManagerAdRequest.Builder) -> Unit)? = null
+
     // Viewability tracking (viewability.start / viewability.success)
     private var viewabilityTracker: ViewabilityTracker? = null
     /** Watches whether the slot of the last completed auction reaches the screen (`placementVisible`). */
@@ -933,6 +939,7 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
     private fun buildRequest(): AdManagerAdRequest {
         val builder = gamRequestBuilder ?: AdManagerAdRequest.Builder()
         builder.applyPublisherProvidedId(AudienzzPrebidMobile.ppidManager?.getPpid())
+        requestDecorator?.invoke(builder)
         // Global targeting and the SDK's keys go onto the built request, not this retained
         // builder (see AudienzzAdRequestContext.buildPublisherRequest).
         return requestContext.buildRequest(builder, slotTargeting = adUnit.getSlotTargeting())

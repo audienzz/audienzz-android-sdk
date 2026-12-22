@@ -35,6 +35,13 @@ data class RemoteAdUnitConfig(
      */
     @SerialName("targeting")
     private val targetingJson: JsonElement? = null,
+    /**
+     * Per-slot switches for the optional mediation partners (proposed backend contract), e.g.
+     * `{"teads": {"enabled": false}}`. Held as raw JSON and read leniently (see
+     * [mediationEnabled]), so a malformed block cannot drop the whole ad config.
+     */
+    @SerialName("mediation")
+    internal val mediationJson: JsonElement? = null,
 ) {
     /**
      * Key → values from `targeting`. A string is one value, an array of strings several; any
@@ -68,6 +75,16 @@ data class RemoteAdUnitConfig(
  * Ad configs from backend JSON: one object or an array. Entries that are not ad configs are
  * skipped, so one malformed entry does not drop the others.
  */
+/**
+ * `mediation.<partner>.enabled`, or null when the ad config does not say (absent block, absent
+ * partner, or a value that is not a boolean). Null counts as on: the app linking the partner's
+ * module is the opt-in, the ad config only switches a slot off.
+ */
+internal fun RemoteAdUnitConfig.mediationEnabled(partner: String): Boolean? {
+    val block = (mediationJson as? JsonObject)?.get(partner) as? JsonObject ?: return null
+    return (block["enabled"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+}
+
 internal fun parseRemoteAdUnitConfigs(json: String): List<RemoteAdUnitConfig> {
     val element = runCatching { anchorJson.parseToJsonElement(json) }.getOrNull() ?: return emptyList()
     val items = when (element) {

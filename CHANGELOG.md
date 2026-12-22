@@ -3,6 +3,17 @@
 All notable changes to the Audienzz Android SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Optional Teads mediation (`com.audienzz:sdk-teads`).** Teads Media (outstream video, formerly
+  inRead) serves into remote banner slots through Ad Manager, as a custom event with Teads' GMA
+  adapter. Adding the module (and Teads' Maven repository) is the integration: remote banners send
+  `au_teads=1` for the Ad Manager setup to target, pass Teads its settings and listener with every
+  request, and size the slot to the Teads creative's aspect ratio, reported through
+  `onAdSizeChanged`. An ad config turns Teads off for its slot with `mediation.teads.enabled: false`.
+  `AudienzzTeads.articleUrl` passes the article URL Teads needs for brand safety. Apps without the
+  module are unchanged. See [docs/teads-mediation.md](docs/teads-mediation.md).
+
 ## 0.3.10
 
 - **Own campaigns are tagged whatever their price (`au_mediationExcl=1`).** The key used to be set

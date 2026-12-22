@@ -87,11 +87,11 @@ internal class SlotTargeting {
 
     companion object {
         /**
-         * Keys only the SDK sets on a slot: `au_bp` (slot width, rounded down to 10) and `au_sm`
-         * (the matched size-mapping rule). Dropped from the remote and publisher layers, and from
-         * global targeting.
+         * Keys only the SDK sets on a slot: `au_bp` (slot width, rounded down to 10), `au_sm`
+         * (the matched size-mapping rule) and `au_teads` (Teads mediation on for the slot).
+         * Dropped from the remote and publisher layers, and from global targeting.
          */
-        val SDK_OWNED_KEYS: Set<String> = setOf("au_bp", "au_sm")
+        val SDK_OWNED_KEYS: Set<String> = setOf("au_bp", "au_sm", "au_teads")
 
         /**
          * Trimmed, or null when blank or holding `,` or `=`: either would break the

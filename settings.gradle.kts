@@ -12,12 +12,17 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven("https://jitpack.io")
+        // Teads inApp SDK and adapter, for the optional AudienzzTeads module.
+        maven("https://teads.jfrog.io/artifactory/SDKAndroid-maven-prod") {
+            content { includeGroupByRegex("tv\\.teads.*") }
+        }
     }
 }
 
 rootProject.name = rootProject.projectDir.name
 include(
     ":Audienzz",
+    ":AudienzzTeads",
     ":TestApp",
 )
 
