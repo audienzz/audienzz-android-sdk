@@ -36,6 +36,8 @@ import org.audienzz.mobile.screen.screenAdCoordinator
 import org.audienzz.mobile.refresh.AudienzzRefreshController
 import org.audienzz.mobile.refresh.RefreshBlockReason
 import org.audienzz.mobile.refresh.RefreshRequestReason
+import org.audienzz.mobile.refresh.ScrollMotionPolicy
+import org.audienzz.mobile.refresh.ViewScrollMotionWatcher
 import org.audienzz.mobile.util.AppForegroundMonitor
 import org.audienzz.mobile.util.ViewabilityTracker
 import org.audienzz.mobile.util.addContinuousVisibilityListener
@@ -44,6 +46,7 @@ import org.audienzz.mobile.util.addOnBecameVisibleOnScreenListener
 import org.audienzz.mobile.util.addPrefetchMarginListener
 import org.audienzz.mobile.util.isRefreshEligible
 import org.audienzz.mobile.util.isVisibleForSmartRefresh
+import org.audienzz.mobile.util.isWithinPrefetchMargin
 import org.audienzz.mobile.util.noBidResultCode
 import org.audienzz.mobile.util.prebidKeyword
 import org.audienzz.mobile.targeting.OwnCampaigns
@@ -172,6 +175,39 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         set(value) { creativeSizer.enabled = value }
 
     internal val creativeSizer = PrebidCreativeSizer(adView)
+
+    /**
+     * Scroll-aware loading. When on (and the banner is lazy):
+     * - no auction starts while the reader scrolls past the slot too fast for it to become
+     *   viewable — first loads, page replacements and refreshes alike — and the slot is
+     *   re-evaluated once scrolling slows down or stops;
+     * - no auction starts for a slot outside its prefetch zone;
+     * - a request whose slot has left the prefetch zone by the time Prebid answers is dropped
+     *   before GAM is asked, and the slot loads afresh if it comes back.
+     *
+     * A creative GAM has already delivered is never discarded because its slot scrolled away: its
+     * response is counted either way, and only an impression can still come of it.
+     *
+     * Off by default. Remote-config banners take it from the ad config. Set before [load].
+     */
+    var scrollAwareLoading: Boolean = false
+
+    /**
+     * How long the slot must be able to stay on screen to be worth a request, in milliseconds.
+     * Scrolling faster than `(viewport height + slot height) / scrollMinDwellMillis` holds it.
+     * Default 1000 (the Active View rule: 50% visible for one second). Set before [load].
+     */
+    var scrollMinDwellMillis: Long = ScrollMotionPolicy.DEFAULT_MIN_DWELL_MILLIS
+
+    private var motionWatcher: ViewScrollMotionWatcher? = null
+
+    // Set once a bridge reports motion itself (see setHostMotionState); from then on the host's
+    // verdict replaces native geometry, which cannot see a Flutter scroll.
+    private var hostMotionReported = false
+    private var hostInZone = true
+
+    private val scrollAwareActive: Boolean
+        get() = scrollAwareLoading && lazyLoadConfig?.first == true
 
     // Viewability tracking (viewability.start / viewability.success)
     private var viewabilityTracker: ViewabilityTracker? = null
@@ -839,6 +875,8 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         }
         refreshController.setIntervalMillis(adUnit.audienzzRefreshIntervalMillis)
         joinCurrentPage()
+        // Before the lazy trigger is armed, so a slot whose trigger fires mid-fling is already held.
+        if (scrollAwareActive && !hostMotionReported) startMotionWatcher()
 
         if (withLazyLoading) {
             initialTriggerArmed = true
@@ -873,8 +911,22 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         // Don't stack triggers. The original listener may never have fired (still outside the
         // margin), in which case it is still armed; and an initial request may already be in
         // flight, in which case lastRefreshTime is still 0 but a second fetch would double-auction.
-        if (initialTriggerArmed || initialRequestGeneration == auctionGeneration) {
-            Log.d(TAG, "rearmInitialLoad() adUnitId=${adView.adUnitId} — trigger already armed or request in flight")
+        if (initialRequestGeneration == auctionGeneration) {
+            Log.d(TAG, "rearmInitialLoad() adUnitId=${adView.adUnitId} — request in flight")
+            return
+        }
+        if (scrollAwareActive && hostMotionReported) {
+            // The host owns "is this slot near the viewport"; native geometry cannot see its scroll,
+            // so a native trigger still armed says nothing and must not stand in the way.
+            if (hostInZone) {
+                fetchDemand(RefreshRequestReason.FIRST_LOAD)
+            } else {
+                pendingLoadReason = RefreshRequestReason.FIRST_LOAD
+            }
+            return
+        }
+        if (initialTriggerArmed) {
+            Log.d(TAG, "rearmInitialLoad() adUnitId=${adView.adUnitId} — trigger already armed")
             return
         }
         val lazy = lazyLoadConfig
@@ -916,6 +968,12 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
             return
         }
         if (lastRefreshTime != 0L) return
+        if (scrollAwareActive && hostMotionReported && !hostInZone) {
+            // The native trigger fired, but the host — which can see the scroll — says the slot is
+            // not near the viewport. Wait for the host to report it in range.
+            pendingLoadReason = RefreshRequestReason.FIRST_LOAD
+            return
+        }
         Log.d(TAG, "load() adUnitId=${adView.adUnitId} — lazy trigger fired, starting fetchDemand")
         fetchDemand(RefreshRequestReason.FIRST_LOAD)
     }
@@ -1097,6 +1155,107 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         resumeEligibleWork()
     }
 
+    /**
+     * Scroll-aware loading for hosts whose scroll native geometry cannot see — the Flutter and
+     * React Native bridges, where the ad view is a platform view the framework moves itself.
+     *
+     * [hold]: the reader is scrolling past the slot too fast for it to become viewable.
+     * [inZone]: the slot is within its prefetch distance of the viewport.
+     *
+     * The first call hands both decisions to the host for good and stops the native watcher. No-op
+     * unless [scrollAwareLoading] is on and the banner is lazy.
+     */
+    fun setHostMotionState(hold: Boolean, inZone: Boolean) {
+        if (!scrollAwareActive || refreshController.isDestroyed) return
+        if (!hostMotionReported) {
+            hostMotionReported = true
+            stopMotionWatcher()
+        }
+        val enteredZone = inZone && !hostInZone
+        hostInZone = inZone
+        when {
+            hold != isMotionHeld -> onMotionHoldChanged(hold, speed = null, holdSpeed = null)
+            // Coming into range is what a deferred first load or replacement is waiting for.
+            enteredZone && !hold -> resumeEligibleWork()
+        }
+    }
+
+    private val isMotionHeld: Boolean
+        get() = RefreshBlockReason.FAST_SCROLL in refreshController.blockReasons
+
+    private fun startMotionWatcher() {
+        if (motionWatcher != null) return
+        motionWatcher = ViewScrollMotionWatcher(adView, scrollMinDwellMillis) { hold, speed, holdSpeed ->
+            onMotionHoldChanged(hold, speed, holdSpeed)
+        }.also { it.start() }
+    }
+
+    private fun stopMotionWatcher() {
+        motionWatcher?.stop()
+        motionWatcher = null
+    }
+
+    private fun onMotionHoldChanged(hold: Boolean, speed: Float?, holdSpeed: Float?) {
+        if (refreshController.isDestroyed) return
+        val density = adView.resources?.displayMetrics?.density?.takeIf { it > 0f } ?: 1f
+        if (hold) {
+            AudienzzDiagnostics.log(
+                "load", "hold",
+                "adUnit" to adView.adUnitId,
+                "v" to speed?.let { (it / density).toInt() },
+                "vHold" to holdSpeed?.let { (it / density).toInt() },
+            )
+            refreshController.block(RefreshBlockReason.FAST_SCROLL)
+        } else {
+            AudienzzDiagnostics.log(
+                "load", "release",
+                "adUnit" to adView.adUnitId,
+                "reason" to if (speed == null) "host" else if (speed == 0f) "idle" else "slow",
+            )
+            refreshController.unblock(RefreshBlockReason.FAST_SCROLL, schedule = false)
+            // Re-evaluate: a deferred first load re-arms its trigger (which fires at once if the
+            // slot is in range), a deferred replacement runs if it is now eligible.
+            resumeEligibleWork()
+        }
+    }
+
+    /**
+     * True when the slot is out of reach for a request: outside its prefetch zone and not about to
+     * come to rest on screen. Only meaningful while [scrollAwareActive].
+     */
+    private fun isOutOfReach(): Boolean {
+        if (hostMotionReported) return !hostInZone
+        if (adView.parent == null || !adView.isAttachedToWindow) return true
+        val marginDp = (lazyLoadConfig?.second ?: 0).coerceAtLeast(0)
+        val density = adView.resources?.displayMetrics?.density?.takeIf { it > 0f } ?: 1f
+        if (adView.isWithinPrefetchMargin((marginDp * density).toInt())) return false
+        return motionWatcher?.isOnScreenAtRest() != true
+    }
+
+    /**
+     * Prebid answered, but the slot has left its prefetch zone. Skip GAM: a response served into a
+     * slot nobody will see is counted as served and never as rendered. The request is owed again,
+     * so the slot loads afresh when it comes back.
+     */
+    private fun dropBeforeGoogle(reason: RefreshRequestReason) {
+        Log.d(TAG, "startGoogleLoad() adUnitId=${adView.adUnitId} — slot left the prefetch zone, dropping $reason before GAM")
+        AudienzzDiagnostics.log(
+            "load", "drop",
+            "adUnit" to adView.adUnitId,
+            "stage" to "preGam",
+            "reason" to reason,
+            "auction" to currentAuctionId,
+        )
+        // Clears the in-flight request without counting it as a load; nothing was delivered.
+        refreshController.invalidatePending()
+        initialRequestGeneration = null
+        // A superseded first delivery stays a first delivery (see retireCurrentAuction).
+        if (lastRefreshTime == 0L) isFirstDemandFetch = true
+        // Owed again. A blanked slot stays blank: its replacement is still coming.
+        pendingLoadReason = reason
+        if (reason == RefreshRequestReason.FIRST_LOAD) rearmInitialLoad()
+    }
+
     /** Stops smart refresh tracking started by [enableSmartRefresh]. */
     fun disableSmartRefresh() {
         Log.d(TAG, "disableSmartRefresh() adUnitId=${adView.adUnitId}")
@@ -1106,6 +1265,7 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
             }
         }
         smartRefreshListener = null
+        stopMotionWatcher()
         screenAdCoordinator?.deregister(this)
         refreshController.destroy()
         adUnit.refreshIntervalObserver = null
@@ -1132,6 +1292,7 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         cancelReturnRefresh()
         stopPlacementVisibility()
         disableSmartRefresh()
+        stopMotionWatcher()
         cancelGoogleLoadTimeout()
         googleLoad = null
         creativeSizer.cancel()
@@ -1180,6 +1341,12 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         // Refusing here instead records the pending reason, and initialization resumes it.
         if (!AudienzzPrebidMobile.isOriginalApiReady) {
             Log.d(TAG, "canStartAuction() adUnitId=${adView.adUnitId} — Prebid not initialized yet, deferring $reason")
+            return false
+        }
+        // Scroll-aware loading: never start an auction for a slot outside its prefetch zone. The
+        // FAST_SCROLL hold itself is a block reason below, deliberately not exempt for a first load.
+        if (scrollAwareActive && isOutOfReach()) {
+            Log.d(TAG, "canStartAuction() adUnitId=${adView.adUnitId} — out of the prefetch zone, deferring $reason")
             return false
         }
         // A first load may prefetch before attachment / refresh visibility. Publisher, page and
@@ -1336,6 +1503,7 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
                 auctionGeneration,
                 refreshGeneration,
                 resultCode = null,
+                reason = reason,
             )
             return true
         }
@@ -1480,7 +1648,7 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
                     mediaTypes = mediaTypesJson(adUnit.adFormats.adSubtype),
                 )
             }
-            startGoogleLoad(request, callback, generationAtRequest, refreshGeneration, resultCode)
+            startGoogleLoad(request, callback, generationAtRequest, refreshGeneration, resultCode, reason)
         }
         return true
     }
@@ -1496,7 +1664,14 @@ class AudienzzAdViewHandler @JvmOverloads constructor(
         generationAtRequest: Int,
         refreshGeneration: Int,
         resultCode: AudienzzResultCode?,
+        reason: RefreshRequestReason,
     ) {
+        // The last moment a request can still be abandoned: once GAM is asked, its response is
+        // counted whatever happens to the slot.
+        if (scrollAwareActive && isOutOfReach()) {
+            dropBeforeGoogle(reason)
+            return
+        }
         slotReloadCount++
         val load = GoogleLoad(generationAtRequest, refreshGeneration)
         googleLoad = load
