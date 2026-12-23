@@ -753,7 +753,7 @@ object AudienzzPrebidMobile {
                     // First launch without network: the config arrives later; apply it then.
                     // Hooked up only now, so the defaults applied above never land after it.
                     manager.onPublisherConfigRecovered = { config ->
-                        SCOPE.launch { applyRecoveredPublisherConfig(appContext, config) }
+                        withContext(Dispatchers.Main) { applyRecoveredPublisherConfig(appContext, config) }
                     }
                     if (manager.isRecoveringConfig) {
                         watchNetworkForConfigRecovery(appContext, manager)

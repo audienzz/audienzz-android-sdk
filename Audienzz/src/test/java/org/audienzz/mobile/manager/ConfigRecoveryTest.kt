@@ -107,13 +107,19 @@ class ConfigRecoveryTest {
             manager.initialize("35")
             while (!manager.isRecoveringConfig) delay(5)
 
-            val waiting = async { manager.awaitAdUnitConfig("46") }
+            var applied = false
+            manager.onPublisherConfigRecovered = { delay(20); applied = true }
+            var appliedWhenReleased = false
+            val waiting = async {
+                manager.awaitAdUnitConfig("46").also { appliedWhenReleased = applied }
+            }
             yield()
             assertFalse("no config yet", waiting.isCompleted)
 
             online.set(true)
             manager.onNetworkAvailable()
             assertSame(adConfig, waiting.await())
+            assertTrue("released only after the publisher config is applied", appliedWhenReleased)
         }
     }
 

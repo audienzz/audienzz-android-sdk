@@ -50,9 +50,11 @@ class RemoteConfigManager @Inject constructor(
     /**
      * Called once with the publisher config when [recoveryJob] finally fetches it, so the SDK can
      * apply what it had to initialize without (Prebid account and server, ortb, GAM volume).
+     * Views waiting in [awaitAdUnitConfig] are released only after it returns, so their first
+     * auction carries the publisher config, not the defaults.
      */
     @Volatile
-    var onPublisherConfigRecovered: ((PublisherConfig) -> Unit)? = null
+    var onPublisherConfigRecovered: (suspend (PublisherConfig) -> Unit)? = null
 
     /** Delays between recovery attempts; the last one repeats. Overridden by tests. */
     internal var recoveryDelaysMs: List<Long> = listOf(5_000L, 15_000L, 30_000L, 60_000L, 120_000L, 300_000L)
@@ -103,8 +105,9 @@ class RemoteConfigManager @Inject constructor(
                 val publisherConfig = repository.getPublisherConfig(publisherId) ?: continue
                 Log.d(TAG, "Remote config arrived on retry $attempt for publisher: $publisherId")
                 AnalyticsBatchSettings.applyBackendConfig(publisherConfig.analyticsBatchSize)
+                runCatching { onPublisherConfigRecovered?.invoke(publisherConfig) }
+                    .onFailure { Log.e(TAG, "Applying the recovered config failed", it) }
                 configsVersion.update { it + 1 }
-                onPublisherConfigRecovered?.invoke(publisherConfig)
                 return@launch
             }
         }
