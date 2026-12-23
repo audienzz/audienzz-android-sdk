@@ -73,8 +73,21 @@ class RemoteConfigManager @Inject constructor(
         return config
     }
 
-    suspend fun getPublisherConfig(publisherId: String): PublisherConfig? =
-        repository.getPublisherConfig(publisherId)
+    /**
+     * The cached publisher config. On the first launch after install the cache is empty only
+     * because the initial refresh is still in flight: await it once and read again, as
+     * [getAdUnitConfig] does. Returning null there made initialization fall back to the default
+     * Prebid server and account, while the ad configs (which do wait) carried the publisher's
+     * stored request IDs — so the first session after install got no bids.
+     */
+    suspend fun getPublisherConfig(publisherId: String): PublisherConfig? {
+        repository.getPublisherConfig(publisherId)?.let { return it }
+        Log.d(TAG, "No cached publisher config for $publisherId — awaiting initial refresh, then retrying")
+        initialRefreshJob?.join()
+        return repository.getPublisherConfig(publisherId).also {
+            if (it == null) Log.w(TAG, "No publisher config for $publisherId (after awaiting initial refresh)")
+        }
+    }
 
     companion object {
         private const val TAG = "RemoteConfigManager"

@@ -142,6 +142,24 @@ class PrefetchMarginTest {
         assertFalse(feed.ad.isWithinPrefetchMargin(200))
     }
 
+    /**
+     * React Native's `removeClippedSubviews` takes a whole list cell out of the hierarchy and
+     * keeps the cell's own children. The ad view still has its direct parent, so a check of only
+     * that parent (Android 0.3.3) counted every detached cell as in range and loaded it at once.
+     */
+    @Test
+    fun `ad in a detached list cell is never in range`() {
+        val feed = feed(wrappers = 2, reactNative = true)
+        feed.slotBelowViewport(-50) // On screen while attached.
+        assertTrue(feed.ad.isWithinPrefetchMargin(200))
+
+        val cell = feed.wrappers.first()
+        (cell.parent as ViewGroup).removeViewInLayout(cell)
+
+        assertTrue("the ad keeps its direct parent", feed.ad.parent === feed.wrappers.last())
+        assertFalse(feed.ad.isWithinPrefetchMargin(200))
+    }
+
     private companion object {
         const val ROOT_HEIGHT = 400
         const val SCROLL_HEIGHT = 100
