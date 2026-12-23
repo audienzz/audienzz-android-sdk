@@ -1,6 +1,12 @@
 Audienzz Android SDK
 ========
 
+## What's new in 0.3.11
+
+- **First launch after install uses the publisher config.** On an empty cache the SDK now waits for
+  the first remote-config refresh before setting up Prebid, so the first session after install gets
+  the publisher's Prebid settings instead of the defaults. Affects native and React Native apps.
+
 ## What's new in 0.3.10
 
 - **Own campaigns are tagged whatever their price.** Any Xandr win whose creative is on the
@@ -54,11 +60,11 @@ Google Mobile Ads **app ID**. GAM ad-unit paths and Prebid placement IDs come fr
 repositories { mavenCentral() }
 
 dependencies {
-  implementation 'com.audienzz:sdk:0.3.10'
+  implementation 'com.audienzz:sdk:0.3.11'
 }
 ```
 
-This guide targets Android SDK **0.3.10** (minimum Android API **24**). Find releases on
+This guide targets Android SDK **0.3.11** (minimum Android API **24**). Find releases on
 [Maven Central](https://central.sonatype.com/artifact/com.audienzz/sdk). Add your
 GAM/AdMob app ID to `AndroidManifest.xml` as `com.google.android.gms.ads.APPLICATION_ID`.
 In GAM, leave each banner ad unit's **refresh rate unset**; Audienzz owns refresh.
@@ -255,7 +261,7 @@ repositories {
 }
 
 dependencies {
-  implementation 'com.audienzz:sdk:0.3.10'
+  implementation 'com.audienzz:sdk:0.3.11'
 }
 ```
 

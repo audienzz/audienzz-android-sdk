@@ -3,7 +3,7 @@
 All notable changes to the Audienzz Android SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.3.11
 
 - **First launch after install uses the publisher config.** `initializeRemoteSdk` read the publisher
   config from the cache only, which is empty until the first refresh lands. Prebid was then set up
