@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import org.audienzz.mobile.api.config.AndroidOrtbConfig
 import org.audienzz.mobile.api.config.GamConfig
 import org.audienzz.mobile.api.config.OrtbConfig
+import org.audienzz.mobile.api.config.PublisherConfig
 import org.audienzz.mobile.api.config.RemoteAdUnitConfig
 import org.audienzz.mobile.api.config.parseRemoteAdUnitConfigs
 import org.audienzz.mobile.api.data.AudienzzInitializationStatus
@@ -730,45 +731,15 @@ object AudienzzPrebidMobile {
         drainPendingPageReports()
 
         MainComponent.remoteConfigManager?.let { manager ->
+            val appContext = context.applicationContext
+            manager.onPublisherConfigRecovered = null
             manager.initialize(publisherId)
 
             SCOPE.launch {
                 val publisherConfig = withContext(Dispatchers.IO) {
                     manager.getPublisherConfig(publisherId)
                 }
-
-                companyId = publisherConfig?.ortbConfig?.schainConfig?.sellerId ?: "1"
-                // Analytics reports the config's own `sdkId`; until a config answers (or if an
-                // older one has none) it is the id the app initialized with, set above.
-                publisherConfig?.sdkId?.let { org.audienzz.mobile.event.AnalyticsContext.setPublisherId(it) }
-                backendSmartRefreshV2 = publisherConfig?.smartRefreshV2
-                applyBackendPpidConfig(ppidEnabled = publisherConfig?.ppidEnabled)
-                applyBackendMediationExclConfig(enabled = publisherConfig?.mediationExclEnabled)
-
-                val baseUrl = publisherConfig?.prebidServerConfig?.url ?: audienzzHost.hostUrl
-                val prebidServerUrl = if (isPbsDebug) {
-                    val sep = if (baseUrl.contains("?")) "&" else "?"
-                    if (baseUrl.contains("test=1")) baseUrl else "$baseUrl${sep}test=1"
-                } else {
-                    baseUrl
-                }
-                android.util.Log.d(TAG, "Initializing Prebid with URL: $prebidServerUrl")
-
-                if (publisherConfig != null) {
-                    PrebidMobile.setPrebidServerAccountId(
-                        publisherConfig.prebidServerConfig.accountId.toString(),
-                    )
-
-                    // The Prebid init health check (GET /status) must target the configured PBS
-                    // server, not the hardcoded default. A failed status check aborts init and
-                    // clears the Prebid context, so every fetchDemand then returns INVALID_CONTEXT
-                    // (empty ads). Use the backend-provided statusUrl when present; otherwise keep
-                    // whatever default was set.
-                    publisherConfig.prebidServerConfig.statusUrl?.let { customStatusEndpoint = it }
-
-                    publisherConfig.ortbConfig?.let { configureOrtb(it) }
-                    publisherConfig.androidConfig?.ortbConfig?.let { configureAndroidOrtb(it) }
-                }
+                val prebidServerUrl = applyPublisherConfig(publisherConfig)
 
                 val listener = SdkInitializationListener { status ->
                     val result = completePrebidInitialization(status)
@@ -777,7 +748,104 @@ object AudienzzPrebidMobile {
 
                 configureGam(context, publisherConfig?.gamConfig)
                 PrebidMobile.initializeSdk(context, prebidServerUrl, listener)
+
+                if (publisherConfig == null) {
+                    // First launch without network: the config arrives later; apply it then.
+                    // Hooked up only now, so the defaults applied above never land after it.
+                    manager.onPublisherConfigRecovered = { config ->
+                        SCOPE.launch { applyRecoveredPublisherConfig(appContext, config) }
+                    }
+                    if (manager.isRecoveringConfig) {
+                        watchNetworkForConfigRecovery(appContext, manager)
+                    } else {
+                        // The recovery finished before the hook was set.
+                        withContext(Dispatchers.IO) { manager.getPublisherConfig(publisherId) }
+                            ?.let { applyRecoveredPublisherConfig(appContext, it) }
+                    }
+                }
             }
+        }
+    }
+
+    /**
+     * Applies a publisher config to the SDK and Prebid (seller id, analytics id, smart refresh,
+     * PPID, mediation exclusion, Prebid account, status URL and ortb). Returns the Prebid server URL
+     * to use: the config's, or the default without one. Used at init and, on a first launch
+     * without network, again when the config arrives ([applyRecoveredPublisherConfig]).
+     */
+    private fun applyPublisherConfig(publisherConfig: PublisherConfig?): String {
+        companyId = publisherConfig?.ortbConfig?.schainConfig?.sellerId ?: "1"
+        // Analytics reports the config's own `sdkId`; until a config answers (or if an
+        // older one has none) it is the id the app initialized with, set above.
+        publisherConfig?.sdkId?.let { org.audienzz.mobile.event.AnalyticsContext.setPublisherId(it) }
+        backendSmartRefreshV2 = publisherConfig?.smartRefreshV2
+        applyBackendPpidConfig(ppidEnabled = publisherConfig?.ppidEnabled)
+        applyBackendMediationExclConfig(enabled = publisherConfig?.mediationExclEnabled)
+
+        val baseUrl = publisherConfig?.prebidServerConfig?.url ?: audienzzHost.hostUrl
+        val prebidServerUrl = if (isPbsDebug) {
+            val sep = if (baseUrl.contains("?")) "&" else "?"
+            if (baseUrl.contains("test=1")) baseUrl else "$baseUrl${sep}test=1"
+        } else {
+            baseUrl
+        }
+        android.util.Log.d(TAG, "Initializing Prebid with URL: $prebidServerUrl")
+
+        if (publisherConfig != null) {
+            PrebidMobile.setPrebidServerAccountId(
+                publisherConfig.prebidServerConfig.accountId.toString(),
+            )
+
+            // The Prebid init health check (GET /status) must target the configured PBS
+            // server, not the hardcoded default. A failed status check aborts init and
+            // clears the Prebid context, so every fetchDemand then returns INVALID_CONTEXT
+            // (empty ads). Use the backend-provided statusUrl when present; otherwise keep
+            // whatever default was set.
+            publisherConfig.prebidServerConfig.statusUrl?.let { customStatusEndpoint = it }
+
+            publisherConfig.ortbConfig?.let { configureOrtb(it) }
+            publisherConfig.androidConfig?.ortbConfig?.let { configureAndroidOrtb(it) }
+        }
+        return prebidServerUrl
+    }
+
+    /**
+     * The publisher config arrived only after init (first launch without network). Init used the
+     * default Prebid server and account, so apply the config now. `initializeSdk` always switches
+     * Prebid to the new server URL, and runs init again only if the first one failed (offline
+     * status check); a finished init keeps its state.
+     */
+    @MainThread
+    private fun applyRecoveredPublisherConfig(context: Context, publisherConfig: PublisherConfig) {
+        stopNetworkWatch(context)
+        android.util.Log.i(TAG, "Publisher config arrived after init — applying it")
+        val prebidServerUrl = applyPublisherConfig(publisherConfig)
+        // Through initialize's callback: GMA refuses the volume before it is initialized.
+        configureGam(context, publisherConfig.gamConfig)
+        PrebidMobile.initializeSdk(context, prebidServerUrl) { status -> completePrebidInitialization(status) }
+    }
+
+    private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
+
+    /** Tells [manager] when the network is back, so the config recovery does not wait for its timer. */
+    private fun watchNetworkForConfigRecovery(context: Context, manager: org.audienzz.mobile.manager.RemoteConfigManager) {
+        if (networkCallback != null || !manager.isRecoveringConfig) return
+        val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) = manager.onNetworkAvailable()
+        }
+        runCatching { connectivity.registerDefaultNetworkCallback(callback) }
+            .onSuccess { networkCallback = callback }
+            .onFailure { android.util.Log.w(TAG, "Could not watch the network for config recovery", it) }
+        // The recovery may have finished while registering: do not leave the callback behind.
+        if (!manager.isRecoveringConfig) stopNetworkWatch(context)
+    }
+
+    private fun stopNetworkWatch(context: Context) {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            context.getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(callback)
         }
     }
 

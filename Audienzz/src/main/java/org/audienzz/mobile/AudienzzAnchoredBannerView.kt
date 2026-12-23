@@ -320,7 +320,10 @@ class AudienzzAnchoredBannerView(
 
     // Test seams.
     internal var configProvider: suspend (String) -> RemoteAdUnitConfig? = { id ->
-        MainComponent.remoteConfigManager?.getAdUnitConfig(id)
+        val manager = MainComponent.remoteConfigManager
+        manager?.getAdUnitConfig(id)
+            // First launch without network: wait for the SDK's retry; detach() cancels the wait.
+            ?: if (manager?.isRecoveringConfig == true) manager.awaitAdUnitConfig(id) else null
     }
     internal var bannerFactory: (Context, String) -> AudienzzRemoteBannerView =
         { ctx, id -> AudienzzRemoteBannerView(ctx, id) }

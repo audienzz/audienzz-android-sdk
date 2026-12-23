@@ -3,6 +3,15 @@
 All notable changes to the Audienzz Android SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **First launch without network recovers when the network returns.** With no cached config and a
+  failed first fetch (offline, flaky network), the SDK never fetched again until the next app
+  start, so no remote ad loaded for the whole session. It now retries in the background (after 5,
+  15, 30, 60, 120 s, then every 5 min, and at once when the network comes back), applies the
+  publisher config to Prebid and GAM when it arrives, and remote and anchored banners that found no
+  ad config load as soon as it is there.
+
 ## 0.3.11
 
 - **First launch after install uses the publisher config.** `initializeRemoteSdk` read the publisher
