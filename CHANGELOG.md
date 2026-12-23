@@ -3,6 +3,18 @@
 All notable changes to the Audienzz Android SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **First launch after install uses the publisher config.** `initializeRemoteSdk` read the publisher
+  config from the cache only, which is empty until the first refresh lands. Prebid was then set up
+  with the default server and account, while the ad configs (which do wait for the refresh) carried
+  the publisher's stored request IDs, so the first session after install got no bids. The SDK now
+  waits for the initial refresh on an empty cache, as it already did for ad configs. A failed
+  refresh still falls back to the defaults. Affects native and React Native apps; Flutter fetches
+  the config in Dart and was not affected.
+- Test: an ad in a React Native list cell detached by `removeClippedSubviews` is not in prefetch
+  range (fixed in 0.3.8; 0.3.3 loaded such slots at once).
+
 ## 0.3.10
 
 - **Own campaigns are tagged whatever their price (`au_mediationExcl=1`).** The key used to be set
