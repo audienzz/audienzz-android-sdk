@@ -336,9 +336,16 @@ class AudienzzRemoteBannerView @JvmOverloads constructor(
     private fun loadBannerInternal() {
         scope.launch {
             try {
-                val config = withContext(Dispatchers.IO) {
-                    MainComponent.remoteConfigManager
-                        ?.getAdUnitConfig(configId = adConfigId)
+                val manager = MainComponent.remoteConfigManager
+                var config = withContext(Dispatchers.IO) {
+                    manager?.getAdUnitConfig(configId = adConfigId)
+                }
+
+                if (config == null && manager?.isRecoveringConfig == true) {
+                    // First launch without network: the SDK keeps fetching; load once it arrives.
+                    // Destroying the view cancels [scope] and with it this wait.
+                    Log.w(TAG, "No remote config for id=$adConfigId yet — loading once it arrives")
+                    config = withContext(Dispatchers.IO) { manager.awaitAdUnitConfig(adConfigId) }
                 }
 
                 if (config == null) {
